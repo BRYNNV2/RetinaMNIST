@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RetinaScan AI — Dashboard Klasifikasi Diabetic Retinopathy</title>
+  <link rel="stylesheet" href="/static/styles.css?v=8" />
+</head>
+<body>
+  <div class="dashboard-shell">
+    <!-- SIDEBAR -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-brand">
+        <span class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="22" height="22" fill="none">
+            <path d="M2.5 14C5.4 8.6 9.5 6 14 6s8.6 2.6 11.5 8c-2.9 5.4-7 8-11.5 8s-8.6-2.6-11.5-8Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+            <circle cx="14" cy="14" r="4.2" stroke="currentColor" stroke-width="2"/>
+            <circle cx="14" cy="14" r="1.5" fill="currentColor"/>
+          </svg>
+        </span>
+        <div>
+          <strong>RetinaScan AI</strong>
+          <small>DR Analytics Dashboard</small>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Menu Dashboard">
+        <span class="nav-section-label">Menu</span>
+        <button type="button" class="nav-item active" data-view="dashboard">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.8"/>
+            <rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.8"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.8"/>
+            <rect x="14" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+          <span>Dashboard &amp; Upload</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="history">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+            <path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span>Riwayat &amp; Tabel Hasil</span>
+          <span id="navHistoryCount" class="nav-badge">0</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="evaluation">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+            <path d="M4 19V5M4 19h16M8 15v-4M13 15V7M18 15v-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>Evaluasi Model &amp; Dataset</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="model-widget">
+          <div class="model-widget-header">
+            <span>Status Model</span>
+            <span id="sidebarStatusDot" class="dot-indicator"></span>
+          </div>
+          <strong id="sidebarModelStatus">Memeriksa...</strong>
+          <small id="sidebarModelFile">mobilenetv2_retinamnist_best.keras</small>
+          <small class="model-spec">Input: 224×224×3 RGB • 5 Kelas</small>
+          <button id="sidebarReloadBtn" type="button" class="btn-sidebar">
+            Muat Ulang Model
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <div class="main-wrapper">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menuToggleBtn" type="button" class="btn-icon-only" aria-label="Buka menu">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+              <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <div>
+            <h1 id="topbarTitle">Dashboard Klasifikasi Diabetic Retinopathy</h1>
+            <p class="topbar-subtitle">CNN MobileNetV2 • Transfer Learning (RetinaMNIST)</p>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-area">
+        <div id="setupAlert" class="setup-alert" hidden>
+          <div class="setup-alert-icon" aria-hidden="true">!</div>
+          <div class="setup-alert-body">
+            <strong>Model Belum Siap untuk Inferensi</strong>
+            <p id="setupAlertText"></p>
+          </div>
+          <button id="alertReloadBtn" type="button" class="btn-secondary btn-sm">Muat Ulang</button>
+        </div>
+
+        <!-- VIEW 1: DASHBOARD & UPLOAD -->
+        <section id="view-dashboard" class="view-section">
+          <!-- KPI CARDS -->
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <span class="kpi-label">Total Citra Dianalisis</span>
+              <strong id="kpiTotal" class="kpi-value">0</strong>
+              <small id="kpiTotalSub" class="kpi-sub">Belum ada upload sesi ini</small>
+            </article>
+            <article class="kpi-card">
+              <span class="kpi-label">Terindikasi DR (Kelas 1–4)</span>
+              <strong id="kpiDrPositive" class="kpi-value">0</strong>
+              <small id="kpiDrPct" class="kpi-sub">0.0% dari total upload</small>
+            </article>
+            <article class="kpi-card">
+              <span class="kpi-label">Rata-rata Confidence</span>
+              <strong id="kpiAvgConf" class="kpi-value">—</strong>
+              <small class="kpi-sub">Tingkat keyakinan Softmax</small>
+            </article>
+            <article class="kpi-card">
+              <span class="kpi-label">Rata-rata Inferensi</span>
+              <strong id="kpiAvgMs" class="kpi-value">—</strong>
+              <small class="kpi-sub">Kecepatan per citra fundus</small>
+            </article>
+          </div>
+
+          <!-- ROW 1: LEFT STACK (UPLOAD + DISTRIBUSI) + ACTIVE INSPECTOR -->
+          <div class="dashboard-row-main">
+            <div class="dashboard-col-stack">
+              <!-- UPLOAD CARD -->
+              <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Upload Foto / Dataset</h2>
+                  <p class="card-subtitle">Unggah 1 foto, banyak foto sekaligus, atau file arsip dataset <code>.npz</code>.</p>
+                </div>
+                <button id="clearUploadBtn" type="button" class="btn-ghost btn-sm" hidden>Reset</button>
+              </div>
+
+              <div class="mode-tabs" role="tablist">
+                <button id="tabImagesBtn" type="button" class="mode-tab active" role="tab" aria-selected="true">
+                  Upload Foto (1 / Banyak)
+                </button>
+                <button id="tabNpzBtn" type="button" class="mode-tab" role="tab" aria-selected="false">
+                  Upload Dataset (.npz)
+                </button>
+              </div>
+
+              <!-- MODE A: PHOTO UPLOAD -->
+              <div id="modeImagesPanel">
+                <div id="imageDropzone" class="dropzone" tabindex="0" role="button" aria-label="Unggah foto citra fundus">
+                  <input id="imageFileInput" type="file" accept="image/*" multiple hidden />
+                  <div class="dropzone-empty">
+                    <div class="upload-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="32" height="32" fill="none">
+                        <path d="M12 16V4m0 0-4 4m4-4 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                        <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                      </svg>
+                    </div>
+                    <p class="dropzone-title">Seret &amp; lepas foto fundus retina di sini</p>
+                    <p class="dropzone-hint">atau <span class="link-accent">klik untuk memilih 1 atau beberapa foto</span> (maks. 50 foto, 15 MB/file)</p>
+                  </div>
+                </div>
+
+                <div id="selectedQueueBox" class="queue-box" hidden>
+                  <div class="queue-header">
+                    <strong id="selectedQueueCount">0 foto siap dianalisis</strong>
+                    <span class="queue-hint">Klik foto untuk pratinjau</span>
+                  </div>
+                  <div id="selectedQueueThumbs" class="queue-thumbs"></div>
+                </div>
+
+                <button id="runImagesBtn" type="button" class="btn-primary btn-full" disabled>
+                  <span id="runImagesSpinner" class="spinner" hidden></span>
+                  <span id="runImagesText">Klasifikasikan Foto Sekarang</span>
+                </button>
+              </div>
+
+              <!-- MODE B: NPZ UPLOAD -->
+              <div id="modeNpzPanel" hidden>
+                <div id="npzDropzone" class="dropzone dropzone-compact" tabindex="0" role="button" aria-label="Unggah file dataset .npz">
+                  <input id="npzFileInput" type="file" accept=".npz" hidden />
+                  <div class="dropzone-empty">
+                    <div class="upload-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="30" height="30" fill="none">
+                        <path d="M4 7a2 2 0 0 1 2-2h5l2 2h5a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Z" stroke="currentColor" stroke-width="1.8"/>
+                      </svg>
+                    </div>
+                    <p id="npzFileLabel" class="dropzone-title">Pilih atau seret file dataset (.npz)</p>
+                    <p class="dropzone-hint">Mendukung format MedMNIST+ seperti <code>retinamnist_224.npz</code> (maks. 250 MB)</p>
+                  </div>
+                </div>
+
+                <div class="npz-options">
+                  <label class="field-group">
+                    <span>Split Dataset</span>
+                    <select id="npzSplitSelect">
+                      <option value="test" selected>Test (test_images)</option>
+                      <option value="val">Validation (val_images)</option>
+                      <option value="train">Train (train_images)</option>
+                    </select>
+                  </label>
+                  <label class="field-group">
+                    <span>Jumlah Sampel Diproses</span>
+                    <select id="npzLimitSelect">
+                      <option value="10">10 citra</option>
+                      <option value="20" selected>20 citra</option>
+                      <option value="30">30 citra</option>
+                      <option value="50">50 citra</option>
+                    </select>
+                  </label>
+                </div>
+
+                <button id="runNpzBtn" type="button" class="btn-primary btn-full" disabled>
+                  <span id="runNpzSpinner" class="spinner" hidden></span>
+                  <span id="runNpzText">Proses &amp; Klasifikasikan Dataset .npz</span>
+                </button>
+              </div>
+
+              <div id="uploadErrorBox" class="inline-error" hidden></div>
+              </div>
+
+              <!-- DISTRIBUSI KELAS HASIL UPLOAD -->
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h2>Distribusi Kelas Hasil Upload</h2>
+                    <p class="card-subtitle">Proporsi kelas 0–4 dari seluruh foto yang telah diklasifikasikan.</p>
+                  </div>
+                  <span id="batchAccuracyPill" class="latency-badge" hidden></span>
+                </div>
+                <div class="dist-chart-wrap">
+                  <div class="donut-container">
+                    <svg id="distDonutSvg" viewBox="0 0 160 160" width="150" height="150" aria-label="Grafik proporsi kelas"></svg>
+                    <div class="donut-center">
+                      <strong id="donutTotalNum">0</strong>
+                      <small>Citra</small>
+                    </div>
+                  </div>
+                  <div id="distBarsList" class="dist-bars-list"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ACTIVE INSPECTOR CARD -->
+            <div class="card inspector-card">
+              <div class="card-header">
+                <div>
+                  <h2>Detail Hasil Klasifikasi</h2>
+                  <p id="inspectorSourceName" class="card-subtitle">Unggah foto atau dataset untuk melihat analisis per citra.</p>
+                </div>
+                <span id="inspectorLatencyBadge" class="latency-badge" hidden></span>
+              </div>
+
+              <div id="inspectorEmpty" class="inspector-empty">
+                <div class="empty-illustration" aria-hidden="true">
+                  <svg viewBox="0 0 64 64" width="54" height="54" fill="none">
+                    <circle cx="32" cy="32" r="26" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"/>
+                    <path d="M16 32c3.8-6.8 9.2-10 16-10s12.2 3.2 16 10c-3.8 6.8-9.2 10-16 10s-12.2-3.2-16-10Z" stroke="currentColor" stroke-width="2"/>
+                    <circle cx="32" cy="32" r="4.5" stroke="currentColor" stroke-width="2"/>
+                  </svg>
+                </div>
+                <h3>Menunggu Input Foto / Dataset</h3>
+                <p>
+                  Unggah 1 atau beberapa foto retina maupun file <code>.npz</code> di sebelah kiri.
+                  Hasil prediksi MobileNetV2, probabilitas 5 kelas, dan ringkasan dashboard akan tampil otomatis di sini.
+                </p>
+              </div>
+
+              <div id="inspectorContent" class="inspector-content" hidden>
+                <div class="inspector-top">
+                  <img id="inspectorThumb" class="inspector-thumb" alt="Citra fundus yang dianalisis" />
+                  <div class="inspector-summary">
+                    <span id="inspectorBadge" class="severity-badge"></span>
+                    <h3 id="inspectorTitle" class="predicted-title"></h3>
+                    <p id="inspectorSubtitle" class="predicted-subtitle"></p>
+                    <div class="inspector-conf-row">
+                      <span>Confidence:</span>
+                      <strong id="inspectorConfidence"></strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="inspectorGroundTruth" class="ground-truth-box" hidden></div>
+
+                <div class="severity-stepper" aria-label="Skala keparahan 0 sampai 4">
+                  <div class="step-item" data-grade="0"><span>0</span><small>No DR</small></div>
+                  <div class="step-item" data-grade="1"><span>1</span><small>Mild</small></div>
+                  <div class="step-item" data-grade="2"><span>2</span><small>Moderate</small></div>
+                  <div class="step-item" data-grade="3"><span>3</span><small>Severe</small></div>
+                  <div class="step-item" data-grade="4"><span>4</span><small>Prolif.</small></div>
+                </div>
+
+                <div class="prob-section">
+                  <h4>Distribusi Probabilitas 5 Kelas</h4>
+                  <div id="inspectorProbBars" class="prob-bars"></div>
+                </div>
+
+                <div class="prob-section" id="inspectorRgbSection" hidden>
+                  <div class="rgb-header-row">
+                    <h4>Histogram Intensitas Piksel RGB (0–255)</h4>
+                    <div id="inspectorRgbChips" class="rgb-chips"></div>
+                  </div>
+                  <svg id="inspectorRgbSvg" class="chart-svg" viewBox="0 0 460 150" aria-label="Histogram Intensitas Piksel RGB"></svg>
+                </div>
+
+                <div class="clinical-notes">
+                  <div class="note-box">
+                    <h4>Interpretasi Visual</h4>
+                    <p id="inspectorClinicalSummary"></p>
+                  </div>
+                  <div class="note-box">
+                    <h4>Rekomendasi Tindak Lanjut</h4>
+                    <p id="inspectorRecommendation"></p>
+                  </div>
+                </div>
+
+                <div class="disclaimer">
+                  <strong>Catatan Akademis:</strong> Hasil ini dihasilkan oleh model riset MobileNetV2 pada dataset RetinaMNIST dan bukan pengganti diagnosis resmi dokter spesialis mata.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ROW 2: KURVA ANALITIK LIVE HASIL CEK RETINA -->
+          <div class="card training-curves-card">
+            <div class="card-header">
+              <div>
+                <h2>Kurva Analitik Hasil Cek Dataset Retina (Live)</h2>
+                <p class="card-subtitle">Grafik terbentuk otomatis dari setiap foto atau dataset <code>.npz</code> yang kamu uji — arahkan kursor atau klik titik untuk inspeksi.</p>
+              </div>
+              <span id="liveCurvesBadge" class="latency-badge">Menunggu data uji</span>
+            </div>
+            <div id="liveCurvesEmpty" class="table-empty">
+              Belum ada citra retina yang dicek. Unggah 1 foto, beberapa foto, atau file <code>.npz</code> di atas untuk menampilkan kurva analitik secara real-time.
+            </div>
+            <div id="liveCurvesGrid" class="training-curves-grid" hidden>
+              <div class="chart-box">
+                <h4 class="sub-heading">Kurva Confidence &amp; Risiko DR per Citra Diuji</h4>
+                <svg id="liveTrendSvg" class="chart-svg" viewBox="0 0 540 280" aria-label="Kurva Confidence dan Risiko DR per Citra"></svg>
+              </div>
+              <div class="chart-box">
+                <h4 class="sub-heading">Kurva Profil Probabilitas 5 Kelas (Citra Aktif vs Rata-rata)</h4>
+                <svg id="liveProfileSvg" class="chart-svg" viewBox="0 0 540 280" aria-label="Kurva Profil Probabilitas 5 Kelas"></svg>
+              </div>
+            </div>
+          </div>
+
+          <!-- ROW 3: DAFTAR HASIL UPLOAD TERBARU -->
+          <div class="card recent-uploads-card">
+            <div class="card-header">
+              <div>
+                <h2>Daftar Hasil Upload Terbaru</h2>
+                <p class="card-subtitle">Klik baris mana saja untuk melihat detail probabilitasnya.</p>
+              </div>
+              <button id="goFullHistoryBtn" type="button" class="btn-ghost btn-sm">Lihat Semua</button>
+            </div>
+            <div id="recentEmpty" class="table-empty">Belum ada hasil klasifikasi.</div>
+            <div id="recentTableWrap" class="table-scroll" hidden>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Citra</th>
+                    <th>Nama File / Sumber</th>
+                    <th>Prediksi</th>
+                    <th>Confidence</th>
+                  </tr>
+                </thead>
+                <tbody id="recentTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: RIWAYAT & TABEL HASIL -->
+        <section id="view-history" class="view-section" hidden>
+          <div class="card">
+            <div class="card-header history-toolbar">
+              <div>
+                <h2>Riwayat &amp; Tabel Hasil Klasifikasi</h2>
+                <p class="card-subtitle">Filter berdasarkan kelas atau cari nama file, lalu ekspor ke CSV untuk laporan.</p>
+              </div>
+              <div class="toolbar-controls">
+                <input id="historySearchInput" type="search" class="search-input" placeholder="Cari nama file..." />
+                <select id="historyClassFilter" class="filter-select">
+                  <option value="all">Semua Kelas (0–4)</option>
+                  <option value="0">Kelas 0 — No DR</option>
+                  <option value="1">Kelas 1 — Mild</option>
+                  <option value="2">Kelas 2 — Moderate</option>
+                  <option value="3">Kelas 3 — Severe</option>
+                  <option value="4">Kelas 4 — Proliferative DR</option>
+                </select>
+                <button id="exportCsvBtn" type="button" class="btn-secondary btn-sm" disabled>
+                  Export CSV
+                </button>
+                <button id="clearHistoryBtn" type="button" class="btn-ghost btn-sm">Hapus Riwayat</button>
+              </div>
+            </div>
+
+            <div id="fullHistoryEmpty" class="table-empty">Belum ada data riwayat klasifikasi pada sesi ini.</div>
+            <div id="fullHistoryTableWrap" class="table-scroll" hidden>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Citra</th>
+                    <th>Nama File / Sumber</th>
+                    <th>Prediksi Kelas</th>
+                    <th>Ground Truth</th>
+                    <th>Confidence</th>
+                    <th>Waktu</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="fullHistoryBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: EVALUASI MODEL & DATASET -->
+        <section id="view-evaluation" class="view-section" hidden>
+          <div class="card eval-dataset-card">
+            <div class="card-header">
+              <div>
+                <h2>Eksplorasi Dataset RetinaMNIST+ (Gaya Visual Colab)</h2>
+                <p id="datasetOverviewSub" class="card-subtitle">Memuat metadata dataset...</p>
+              </div>
+              <div id="datasetRgbChips" class="rgb-chips"></div>
+            </div>
+            <div class="chart-panel">
+              <svg id="datasetDistSvg" class="chart-svg" viewBox="0 0 960 270" aria-label="Grafik Distribusi Kelas Train Validation Test"></svg>
+            </div>
+            <div id="datasetSplitsCards" class="split-stats-grid split-stats-horizontal"></div>
+          </div>
+
+          <div class="card eval-suite-card">
+            <div class="card-header">
+              <div>
+                <h2>Evaluasi Model pada Test Set (400 Citra)</h2>
+                <p class="card-subtitle">Visualisasi lengkap Accuracy, Balanced Accuracy, Macro F1, ROC-AUC, QWK, Kurva ROC, Confusion Matrix, dan Contoh Prediksi.</p>
+              </div>
+              <button id="runEvalBtn" type="button" class="btn-primary btn-sm">
+                <span id="runEvalSpinner" class="spinner" hidden></span>
+                <span id="runEvalText">Jalankan Evaluasi Test Set</span>
+              </button>
+            </div>
+
+            <div id="evalErrorBox" class="inline-error" hidden></div>
+
+            <div id="evalEmpty" class="table-empty">
+              Klik tombol <strong>Jalankan Evaluasi Test Set</strong> untuk menampilkan visualisasi evaluasi model <code>mobilenetv2_retinamnist_best.keras</code> seperti di Google Colab (Kurva ROC Multi-Kelas, Dual Confusion Matrix, Metrik Per Kelas, dan Galeri Prediksi).
+            </div>
+
+            <div id="evalResultsBox" hidden>
+              <div class="eval-kpi-row">
+                <div class="eval-mini-kpi"><span>Accuracy</span><strong id="evalAcc">—</strong></div>
+                <div class="eval-mini-kpi"><span>Balanced Acc.</span><strong id="evalBalAcc">—</strong></div>
+                <div class="eval-mini-kpi"><span>Macro F1</span><strong id="evalMacroF1">—</strong></div>
+                <div class="eval-mini-kpi"><span>ROC-AUC (Macro)</span><strong id="evalAucMacro">—</strong></div>
+                <div class="eval-mini-kpi"><span>QWK Score</span><strong id="evalQwk">—</strong></div>
+              </div>
+
+              <div class="eval-charts-grid">
+                <div class="chart-box">
+                  <h4 class="sub-heading">Kurva ROC Multi-Kelas (One-vs-Rest)</h4>
+                  <svg id="rocCurveSvg" class="chart-svg" viewBox="0 0 520 340" aria-label="Kurva ROC Multi-Kelas"></svg>
+                </div>
+                <div class="chart-box">
+                  <h4 class="sub-heading">Perbandingan Precision, Recall &amp; F1 Per Kelas (%)</h4>
+                  <svg id="perClassBarSvg" class="chart-svg" viewBox="0 0 520 340" aria-label="Grafik Batang Metrik Per Kelas"></svg>
+                </div>
+              </div>
+
+              <div class="cm-dual-grid">
+                <div class="chart-box">
+                  <h4 class="sub-heading">Confusion Matrix (Jumlah Sampel)</h4>
+                  <div id="cmRawWrap" class="cm-wrap"></div>
+                </div>
+                <div class="chart-box">
+                  <h4 class="sub-heading">Confusion Matrix (Normalisasi Baris %)</h4>
+                  <div id="cmNormWrap" class="cm-wrap"></div>
+                </div>
+              </div>
+
+              <div class="chart-box eval-table-box">
+                <h4 class="sub-heading">Ringkasan Metrik Per Kelas</h4>
+                <div id="perClassMetricsWrap" class="table-scroll"></div>
+              </div>
+
+              <div class="eval-samples-block">
+                <div class="eval-samples-head">
+                  <h4 class="sub-heading">Contoh Prediksi Test Set per Kelas (Hijau = Benar, Merah = Salah)</h4>
+                  <span class="card-subtitle">2 sampel uji per kelas aktual (0–4)</span>
+                </div>
+                <div id="evalSampleGrid" class="eval-sample-grid"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card reference-card">
+            <div class="card-header">
+              <div>
+                <h2>Referensi Skala Tingkat Keparahan Diabetic Retinopathy (0–4)</h2>
+                <p class="card-subtitle">Standar pelabelan klinis pada dataset RetinaMNIST (MedMNIST+).</p>
+              </div>
+            </div>
+            <div class="grade-grid">
+              <article class="grade-card">
+                <span class="grade-pill" style="--pill-color:#16a34a">Kelas 0 • No DR</span>
+                <h3>Normal</h3>
+                <p>Tidak ditemukan tanda retinopati diabetik pada retina.</p>
+              </article>
+              <article class="grade-card">
+                <span class="grade-pill" style="--pill-color:#65a30d">Kelas 1 • Mild</span>
+                <h3>Ringan</h3>
+                <p>Mikroaneurisma awal pada pembuluh kapiler retina.</p>
+              </article>
+              <article class="grade-card">
+                <span class="grade-pill" style="--pill-color:#d97706">Kelas 2 • Moderate</span>
+                <h3>Sedang</h3>
+                <p>Perdarahan titik/bercak dan eksudat yang lebih jelas.</p>
+              </article>
+              <article class="grade-card">
+                <span class="grade-pill" style="--pill-color:#ea580c">Kelas 3 • Severe</span>
+                <h3>Parah</h3>
+                <p>Kerusakan pembuluh darah luas di beberapa kuadran retina.</p>
+              </article>
+              <article class="grade-card">
+                <span class="grade-pill" style="--pill-color:#dc2626">Kelas 4 • Proliferative</span>
+                <h3>Proliferatif</h3>
+                <p>Pertumbuhan pembuluh darah baru abnormal berisiko tinggi.</p>
+              </article>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="chartTooltip" class="chart-tooltip" hidden></div>
+  <script src="/static/app.js?v=8"></script>
+</body>
+</html>

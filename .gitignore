@@ -1,0 +1,20 @@
+# Virtual environments & Python cache
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Large dataset archives & extracted image dumps (exceeds GitHub 100 MB limit / auto-downloaded from Zenodo)
+retinamnist_224.npz
+retinamnist_224_images.zip
+retinamnist_224_images/
+
+# Unused raw ImageNet weights
+*.h5
+
+# Local environment & OS files
+.env
+.DS_Store
+Thumbs.db
