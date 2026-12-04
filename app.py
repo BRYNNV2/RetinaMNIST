@@ -274,6 +274,127 @@ def array_to_jpeg_data_uri(arr_float32: np.ndarray, size: int = 160) -> str:
     return f"data:image/jpeg;base64,{b64}"
 
 
+def _build_gradcam_lut() -> np.ndarray:
+    """Build 256-entry RGBA Jet/Medical colormap LUT with smooth transparency on low activations."""
+    lut = np.zeros((256, 4), dtype=np.uint8)
+    for i in range(256):
+        t = i / 255.0
+        r = max(0.0, min(1.0, 1.5 - abs(4.0 * t - 3.0)))
+        g = max(0.0, min(1.0, 1.5 - abs(4.0 * t - 2.0)))
+        b = max(0.0, min(1.0, 1.5 - abs(4.0 * t - 1.0)))
+        alpha = 0.0 if t < 0.08 else (min(1.0, (t - 0.08) / 0.92) ** 0.75) * 235.0
+        lut[i] = [int(round(r * 255)), int(round(g * 255)), int(round(b * 255)), int(round(alpha))]
+    return lut
+
+
+_GRADCAM_LUT_RGBA = _build_gradcam_lut()
+
+
+def _describe_focus_region(cam_7x7: np.ndarray) -> str:
+    peak_idx = int(np.argmax(cam_7x7))
+    r, c = divmod(peak_idx, cam_7x7.shape[1])
+    if 2 <= r <= 4 and 2 <= c <= 4:
+        return "Tengah / Makula"
+    if r <= 3 and c <= 3:
+        return "Kuadran Kiri Atas"
+    if r <= 3:
+        return "Kuadran Kanan Atas"
+    if c <= 3:
+        return "Kuadran Kiri Bawah"
+    return "Kuadran Kanan Bawah"
+
+
+def compute_gradcam_batch(
+    batch_arr: np.ndarray,
+    target_classes: List[int],
+    batch_size: int = 32,
+) -> List[Optional[Dict[str, Any]]]:
+    """Compute Grad-CAM RGBA heatmaps and overlays for (N, 224, 224, 3) float32 [0..255] images."""
+    import tensorflow as tf
+
+    model = ensure_model_loaded()
+    try:
+        rescale_layer = model.get_layer("mobilenetv2_rescale")
+        base_model = model.get_layer("mobilenetv2_1.00_224")
+        gap_layer = model.get_layer("global_avg_pool")
+        dense_layer = model.get_layer("dense_128")
+        pred_layer = model.get_layer("predictions")
+    except ValueError:
+        return [None] * len(batch_arr)
+
+    n = len(batch_arr)
+    feat_chunks = []
+    for start in range(0, n, batch_size):
+        chunk = tf.convert_to_tensor(batch_arr[start : start + batch_size], dtype=tf.float32)
+        scaled = rescale_layer(chunk)
+        feats = base_model(scaled, training=False)
+        feat_chunks.append(feats.numpy())
+    conv_features = np.concatenate(feat_chunks, axis=0)
+
+    gradcams: List[Optional[Dict[str, Any]]] = []
+    has_kernel = hasattr(pred_layer, "kernel") and hasattr(pred_layer, "bias")
+
+    for i in range(n):
+        target_cls = int(target_classes[i])
+        feat_tensor = tf.convert_to_tensor(conv_features[i : i + 1], dtype=tf.float32)
+        with tf.GradientTape() as tape:
+            tape.watch(feat_tensor)
+            x = gap_layer(feat_tensor)
+            x = dense_layer(x)
+            logits = (tf.matmul(x, pred_layer.kernel) + pred_layer.bias) if has_kernel else pred_layer(x)
+            class_score = logits[0, target_cls]
+
+        grads = tape.gradient(class_score, feat_tensor)
+        if grads is None:
+            gradcams.append(None)
+            continue
+
+        pooled_grads = tf.reduce_mean(grads, axis=(0, 1, 2))
+        cam = tf.reduce_sum(feat_tensor[0] * pooled_grads, axis=-1).numpy()
+        cam = np.maximum(cam, 0.0)
+        max_val = float(np.max(cam))
+        cam_norm = (cam / max_val) if max_val > 1e-8 else np.zeros_like(cam)
+
+        focus_region = _describe_focus_region(cam_norm)
+
+        cam_u8 = np.clip(cam_norm * 255.0, 0, 255).astype(np.uint8)
+        with Image.fromarray(cam_u8, mode="L") as cam_pil:
+            cam_224 = np.asarray(cam_pil.resize((224, 224), Image.Resampling.BICUBIC), dtype=np.uint8)
+
+        high_activation_pct = round(float(np.mean(cam_224 >= 128)) * 100.0, 1)
+        rgba_heat = _GRADCAM_LUT_RGBA[cam_224]
+
+        # Encode RGBA heatmap PNG (supports real-time opacity slider in frontend)
+        with Image.fromarray(rgba_heat, mode="RGBA") as heat_pil:
+            png_buf = io.BytesIO()
+            heat_pil.save(png_buf, format="PNG")
+            heatmap_url = "data:image/png;base64," + base64.b64encode(png_buf.getvalue()).decode("ascii")
+
+            # Also produce pre-composited JPEG overlay (55% alpha blend)
+            base_rgb = np.clip(batch_arr[i], 0, 255).astype(np.uint8)
+            with Image.fromarray(base_rgb, mode="RGB").convert("RGBA") as base_rgba:
+                overlay_rgba = rgba_heat.copy()
+                overlay_rgba[:, :, 3] = (overlay_rgba[:, :, 3].astype(np.float32) * 0.65).astype(np.uint8)
+                with Image.fromarray(overlay_rgba, mode="RGBA") as ov_pil:
+                    blended = Image.alpha_composite(base_rgba, ov_pil).convert("RGB")
+                    jpg_buf = io.BytesIO()
+                    blended.save(jpg_buf, format="JPEG", quality=88)
+                    overlay_url = "data:image/jpeg;base64," + base64.b64encode(jpg_buf.getvalue()).decode("ascii")
+
+        gradcams.append(
+            {
+                "heatmap_url": heatmap_url,
+                "overlay_url": overlay_url,
+                "focus_region": focus_region,
+                "high_activation_pct": high_activation_pct,
+                "target_class": target_cls,
+                "target_label": CLASS_INFO[target_cls]["label"],
+            }
+        )
+
+    return gradcams
+
+
 def _forward_in_chunks(model: Any, arr: np.ndarray, batch_size: int = 32) -> np.ndarray:
     """Run forward pass in chunks to keep memory usage bounded."""
     n = len(arr)
@@ -320,6 +441,7 @@ def build_prediction_item(
     true_class: Optional[int] = None,
     thumbnail_url: Optional[str] = None,
     rgb_stats: Optional[Dict[str, Any]] = None,
+    gradcam: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     pred_idx = int(np.argmax(probs_row))
     pred_info = CLASS_INFO[pred_idx]
@@ -356,6 +478,9 @@ def build_prediction_item(
 
     if rgb_stats is not None:
         item["rgb_stats"] = rgb_stats
+
+    if gradcam is not None:
+        item["gradcam"] = gradcam
 
     if true_class is not None and 0 <= int(true_class) < len(CLASS_INFO):
         tc = int(true_class)
@@ -447,6 +572,11 @@ def run_npz_bytes_prediction(
 
     probs, total_ms = run_batch_inference(batch_arr)
     avg_ms = round(total_ms / take_n, 2)
+    pred_classes = np.argmax(probs, axis=1).tolist()
+    try:
+        gradcams = compute_gradcam_batch(batch_arr, pred_classes, batch_size=32)
+    except Exception:
+        gradcams = [None] * take_n
 
     results: List[Dict[str, Any]] = []
     for i in range(take_n):
@@ -460,6 +590,7 @@ def run_npz_bytes_prediction(
                 true_class=true_cls,
                 thumbnail_url=thumb,
                 rgb_stats=compute_rgb_stats(batch_arr[i]),
+                gradcam=gradcams[i],
             )
         )
 
@@ -790,11 +921,18 @@ async def predict_single_image(file: UploadFile = File(...)) -> Dict[str, Any]:
     batch = np.expand_dims(img_arr, axis=0)
 
     probs, total_ms = run_batch_inference(batch)
+    pred_classes = [int(np.argmax(probs[0]))]
+    try:
+        gradcam = compute_gradcam_batch(batch, pred_classes, batch_size=1)[0]
+    except Exception:
+        gradcam = None
+
     return build_prediction_item(
         probs_row=probs[0],
         source_name=filename,
         inference_ms=total_ms,
         rgb_stats=compute_rgb_stats(img_arr),
+        gradcam=gradcam,
     )
 
 
@@ -819,6 +957,11 @@ async def predict_batch_images(files: List[UploadFile] = File(...)) -> Dict[str,
     batch = np.stack(arrays, axis=0)
     probs, total_ms = run_batch_inference(batch, batch_size=32)
     avg_ms = round(total_ms / len(filenames), 2)
+    pred_classes = np.argmax(probs, axis=1).tolist()
+    try:
+        gradcams = compute_gradcam_batch(batch, pred_classes, batch_size=32)
+    except Exception:
+        gradcams = [None] * len(filenames)
 
     results = [
         build_prediction_item(
@@ -826,6 +969,7 @@ async def predict_batch_images(files: List[UploadFile] = File(...)) -> Dict[str,
             source_name=filenames[i],
             inference_ms=avg_ms,
             rgb_stats=compute_rgb_stats(arrays[i]),
+            gradcam=gradcams[i],
         )
         for i in range(len(filenames))
     ]

@@ -26,6 +26,7 @@ const state = {
 
 const els = {
   sidebar: document.getElementById("sidebar"),
+  sidebarToggleBtn: document.getElementById("sidebarToggleBtn"),
   menuToggleBtn: document.getElementById("menuToggleBtn"),
   topbarTitle: document.getElementById("topbarTitle"),
   sidebarStatusDot: document.getElementById("sidebarStatusDot"),
@@ -79,7 +80,17 @@ const els = {
   inspectorSubtitle: document.getElementById("inspectorSubtitle"),
   inspectorConfidence: document.getElementById("inspectorConfidence"),
   inspectorGroundTruth: document.getElementById("inspectorGroundTruth"),
+  inspectorGradcamSection: document.getElementById("inspectorGradcamSection"),
+  gradcamOpacitySlider: document.getElementById("gradcamOpacitySlider"),
+  gradcamOpacityVal: document.getElementById("gradcamOpacityVal"),
+  gradcamOrigImg: document.getElementById("gradcamOrigImg"),
+  gradcamBaseImg: document.getElementById("gradcamBaseImg"),
+  gradcamHeatImg: document.getElementById("gradcamHeatImg"),
+  gradcamFocusRegion: document.getElementById("gradcamFocusRegion"),
+  gradcamAreaPct: document.getElementById("gradcamAreaPct"),
+  gradcamNote: document.getElementById("gradcamNote"),
   inspectorProbBars: document.getElementById("inspectorProbBars"),
+  inspectorRgbEmpty: document.getElementById("inspectorRgbEmpty"),
   inspectorRgbSection: document.getElementById("inspectorRgbSection"),
   inspectorRgbChips: document.getElementById("inspectorRgbChips"),
   inspectorRgbSvg: document.getElementById("inspectorRgbSvg"),
@@ -386,7 +397,28 @@ function renderInspector(rec) {
 
   els.inspectorClinicalSummary.textContent = rec.clinical_summary;
   els.inspectorRecommendation.textContent = rec.recommendation;
+  renderGradcam(rec);
   renderRgbHistogram(rec.rgb_stats);
+}
+
+function renderGradcam(rec) {
+  const gc = rec.gradcam;
+  if (!gc || !gc.heatmap_url) {
+    els.inspectorGradcamSection.hidden = true;
+    return;
+  }
+  els.inspectorGradcamSection.hidden = false;
+  els.gradcamOrigImg.src = rec.previewUrl;
+  els.gradcamBaseImg.src = rec.previewUrl;
+  els.gradcamHeatImg.src = gc.heatmap_url;
+
+  const opacityPct = Number(els.gradcamOpacitySlider.value || 70);
+  els.gradcamOpacityVal.textContent = `${opacityPct}%`;
+  els.gradcamHeatImg.style.opacity = String(opacityPct / 100);
+
+  els.gradcamFocusRegion.textContent = `Area Fokus: ${gc.focus_region}`;
+  els.gradcamAreaPct.textContent = `Cakupan Aktivasi Tinggi: ${gc.high_activation_pct}%`;
+  els.gradcamNote.textContent = `Model memfokuskan perhatian terutama pada area ${gc.focus_region.toLowerCase()} saat mengklasifikasikan citra sebagai Kelas ${gc.target_class} (${gc.target_label}).`;
 }
 
 function buildSmoothPath(points, minY, maxY) {
@@ -440,9 +472,11 @@ function positionTooltip(e) {
 
 function renderRgbHistogram(rgbStats) {
   if (!rgbStats || !rgbStats.r) {
+    els.inspectorRgbEmpty.hidden = false;
     els.inspectorRgbSection.hidden = true;
     return;
   }
+  els.inspectorRgbEmpty.hidden = true;
   els.inspectorRgbSection.hidden = false;
   els.inspectorRgbChips.innerHTML = `
     <span class="rgb-chip r">R: μ=${rgbStats.mean_255[0]} (σ=${rgbStats.std_255[0]})</span>
@@ -1341,7 +1375,41 @@ document.querySelectorAll(".nav-item").forEach((btn) => {
   btn.addEventListener("click", () => switchView(btn.dataset.view));
 });
 
-els.menuToggleBtn.addEventListener("click", () => els.sidebar.classList.toggle("open"));
+function toggleSidebar() {
+  if (window.innerWidth <= 860) {
+    els.sidebar.classList.remove("collapsed");
+    const isOpen = els.sidebar.classList.toggle("open");
+    els.menuToggleBtn.setAttribute("aria-expanded", String(isOpen));
+    els.sidebarToggleBtn.setAttribute("aria-expanded", String(isOpen));
+  } else {
+    els.sidebar.classList.remove("open");
+    const isCollapsed = els.sidebar.classList.toggle("collapsed");
+    els.menuToggleBtn.setAttribute("aria-expanded", String(!isCollapsed));
+    els.sidebarToggleBtn.setAttribute("aria-expanded", String(!isCollapsed));
+    try {
+      localStorage.setItem("retinascan_sidebar_collapsed", String(isCollapsed));
+    } catch (_) {}
+  }
+}
+
+function restoreSidebarState() {
+  if (window.innerWidth > 860) {
+    let savedCollapsed = false;
+    try {
+      savedCollapsed = localStorage.getItem("retinascan_sidebar_collapsed") === "true";
+    } catch (_) {}
+    els.sidebar.classList.toggle("collapsed", savedCollapsed);
+    els.menuToggleBtn.setAttribute("aria-expanded", String(!savedCollapsed));
+    els.sidebarToggleBtn.setAttribute("aria-expanded", String(!savedCollapsed));
+  } else {
+    els.sidebar.classList.remove("collapsed");
+    els.menuToggleBtn.setAttribute("aria-expanded", "false");
+    els.sidebarToggleBtn.setAttribute("aria-expanded", "false");
+  }
+}
+
+els.menuToggleBtn.addEventListener("click", toggleSidebar);
+els.sidebarToggleBtn.addEventListener("click", toggleSidebar);
 els.goFullHistoryBtn.addEventListener("click", () => switchView("history"));
 els.exportCsvBtn.addEventListener("click", exportCsv);
 
@@ -1407,11 +1475,19 @@ els.clearHistoryBtn.addEventListener("click", () => {
   els.inspectorEmpty.hidden = false;
   els.inspectorContent.hidden = true;
   els.inspectorLatencyBadge.hidden = true;
+  els.inspectorRgbEmpty.hidden = false;
+  els.inspectorRgbSection.hidden = true;
   els.inspectorSourceName.textContent = "Unggah foto atau dataset untuk melihat analisis per citra.";
   updateDashboard();
 });
 
 els.runEvalBtn.addEventListener("click", runLocalTestEvaluation);
+
+els.gradcamOpacitySlider.addEventListener("input", () => {
+  const val = Number(els.gradcamOpacitySlider.value || 70);
+  els.gradcamOpacityVal.textContent = `${val}%`;
+  els.gradcamHeatImg.style.opacity = String(val / 100);
+});
 
 els.datasetSplitTabs.querySelectorAll(".split-tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -1426,6 +1502,7 @@ els.datasetSplitTabs.querySelectorAll(".split-tab-btn").forEach((btn) => {
 });
 
 // Initialize
+restoreSidebarState();
 fetchHealth(false);
 loadDatasetOverview();
 renderLiveAnalyticsCurves();
