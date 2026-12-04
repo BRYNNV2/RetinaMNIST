@@ -1204,66 +1204,155 @@ button {
   background: #eff6ff;
 }
 
-.split-stats-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 14px;
+.dataset-header-row {
+  flex-wrap: wrap;
 }
 
-.split-box {
-  padding: 12px 14px;
+.dataset-split-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
   border-radius: 10px;
   background: var(--surface-alt);
   border: 1px solid var(--border);
+  flex-wrap: wrap;
 }
 
-.split-box-top {
+.split-tab-btn {
+  padding: 6px 11px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.split-tab-btn:hover {
+  color: var(--text);
+}
+
+.split-tab-btn.active {
+  background: #ffffff;
+  color: #3b5bdb;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.dataset-viz-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.95fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.split-side-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.split-donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.donut-sm {
+  width: 136px;
+  height: 136px;
+}
+
+.rgb-bars-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rgb-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rgb-bar-top {
   display: flex;
   justify-content: space-between;
-  font-weight: 700;
-  font-size: 0.9rem;
-  margin-bottom: 6px;
+  font-size: 0.8rem;
 }
 
-.split-class-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.rgb-bar-top strong {
+  color: var(--text);
 }
 
-.split-mini-pill {
-  font-size: 0.74rem;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: #ffffff;
-  border: 1px solid var(--border);
+.rgb-bar-top span {
   color: var(--text-muted);
+  font-weight: 600;
 }
 
 .eval-kpi-row {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 16px;
+  gap: 12px;
+  margin-bottom: 18px;
 }
 
 .eval-mini-kpi {
-  padding: 12px;
-  border-radius: 10px;
-  background: var(--surface-alt);
+  position: relative;
+  padding: 14px 14px 12px;
+  border-radius: 12px;
+  background: #ffffff;
   border: 1px solid var(--border);
+  border-top: 3px solid var(--kpi-accent, #3b5bdb);
+  box-shadow: var(--shadow-sm);
 }
 
 .eval-mini-kpi span {
   display: block;
   font-size: 0.76rem;
+  font-weight: 600;
   color: var(--text-light);
 }
 
 .eval-mini-kpi strong {
-  font-size: 1.25rem;
-  color: var(--primary);
+  display: block;
+  margin-top: 2px;
+  font-size: 1.35rem;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.eval-mini-kpi small {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.roc-legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.roc-legend-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.roc-legend-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
 }
 
 .eval-charts-grid,
@@ -1349,20 +1438,32 @@ button {
 
 .cm-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 4px;
   font-size: 0.78rem;
   text-align: center;
 }
 
 .cm-table th,
 .cm-table td {
-  border: 1px solid var(--border);
-  padding: 7px 5px;
+  border: none;
+  border-radius: 8px;
+  padding: 9px 6px;
 }
 
 .cm-table th {
   background: #ffffff;
+  color: var(--text-muted);
   font-weight: 700;
+  border: 1px solid var(--border);
+}
+
+.cm-table td {
+  transition: transform 0.12s ease;
+}
+
+.cm-table td:hover {
+  transform: scale(1.03);
 }
 
 .reference-card {
@@ -1412,9 +1513,9 @@ button {
   .dashboard-row-main,
   .dashboard-row-analytics,
   .training-curves-grid,
+  .dataset-viz-grid,
   .eval-charts-grid,
-  .cm-dual-grid,
-  .split-stats-grid {
+  .cm-dual-grid {
     grid-template-columns: 1fr;
   }
   .eval-kpi-row {
@@ -1452,7 +1553,8 @@ button {
   .grade-grid {
     grid-template-columns: 1fr;
   }
-  .dist-chart-wrap {
+  .dist-chart-wrap,
+  .split-donut-wrap {
     flex-direction: column;
   }
   .inspector-top {

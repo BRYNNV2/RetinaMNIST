@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RetinaScan AI — Dashboard Klasifikasi Diabetic Retinopathy</title>
-  <link rel="stylesheet" href="/static/styles.css?v=8" />
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
 </head>
 <body>
   <div class="dashboard-shell">
@@ -60,7 +60,7 @@
           </div>
           <strong id="sidebarModelStatus">Memeriksa...</strong>
           <small id="sidebarModelFile">mobilenetv2_retinamnist_best.keras</small>
-          <small class="model-spec">Input: 224×224×3 RGB • 5 Kelas</small>
+          <small class="model-spec">Input: 224×224×3 • 5 Kelas • TTA 4-View</small>
           <button id="sidebarReloadBtn" type="button" class="btn-sidebar">
             Muat Ulang Model
           </button>
@@ -417,24 +417,53 @@
         <!-- VIEW 3: EVALUASI MODEL & DATASET -->
         <section id="view-evaluation" class="view-section" hidden>
           <div class="card eval-dataset-card">
-            <div class="card-header">
+            <div class="card-header dataset-header-row">
               <div>
-                <h2>Eksplorasi Dataset RetinaMNIST+ (Gaya Visual Colab)</h2>
+                <h2>Eksplorasi &amp; Distribusi Dataset RetinaMNIST+</h2>
                 <p id="datasetOverviewSub" class="card-subtitle">Memuat metadata dataset...</p>
               </div>
-              <div id="datasetRgbChips" class="rgb-chips"></div>
+              <div id="datasetSplitTabs" class="dataset-split-tabs" role="tablist" aria-label="Pilih Split Dataset">
+                <button type="button" class="split-tab-btn active" data-split="all">Semua (1.600)</button>
+                <button type="button" class="split-tab-btn" data-split="train">Train (1.080)</button>
+                <button type="button" class="split-tab-btn" data-split="val">Val (120)</button>
+                <button type="button" class="split-tab-btn" data-split="test">Test (400)</button>
+              </div>
             </div>
-            <div class="chart-panel">
-              <svg id="datasetDistSvg" class="chart-svg" viewBox="0 0 960 270" aria-label="Grafik Distribusi Kelas Train Validation Test"></svg>
+
+            <div class="dataset-viz-grid">
+              <div class="chart-box">
+                <h4 class="sub-heading">Distribusi Jumlah Citra per Kelas (0–4)</h4>
+                <svg id="datasetDistSvg" class="chart-svg" viewBox="0 0 640 310" aria-label="Grafik Distribusi Kelas Dataset"></svg>
+              </div>
+
+              <div class="split-side-panel">
+                <div class="chart-box">
+                  <h4 class="sub-heading">Proporsi Split Dataset</h4>
+                  <div class="split-donut-wrap">
+                    <div class="donut-container donut-sm">
+                      <svg id="splitDonutSvg" viewBox="0 0 150 150" width="136" height="136" aria-label="Proporsi Split Dataset"></svg>
+                      <div class="donut-center">
+                        <strong id="splitDonutTotal">1.600</strong>
+                        <small>Total</small>
+                      </div>
+                    </div>
+                    <div id="splitProportionBars" class="dist-bars-list"></div>
+                  </div>
+                </div>
+
+                <div class="chart-box">
+                  <h4 class="sub-heading">Profil Rata-rata Kanal Warna RGB (Train)</h4>
+                  <div id="datasetRgbBars" class="rgb-bars-stack"></div>
+                </div>
+              </div>
             </div>
-            <div id="datasetSplitsCards" class="split-stats-grid split-stats-horizontal"></div>
           </div>
 
           <div class="card eval-suite-card">
             <div class="card-header">
               <div>
                 <h2>Evaluasi Model pada Test Set (400 Citra)</h2>
-                <p class="card-subtitle">Visualisasi lengkap Accuracy, Balanced Accuracy, Macro F1, ROC-AUC, QWK, Kurva ROC, Confusion Matrix, dan Contoh Prediksi.</p>
+                <p class="card-subtitle">Metrik benchmark MedMNIST+, Kurva ROC Multi-Kelas, Dual Confusion Matrix, dan Galeri Prediksi.</p>
               </div>
               <button id="runEvalBtn" type="button" class="btn-primary btn-sm">
                 <span id="runEvalSpinner" class="spinner" hidden></span>
@@ -445,22 +474,43 @@
             <div id="evalErrorBox" class="inline-error" hidden></div>
 
             <div id="evalEmpty" class="table-empty">
-              Klik tombol <strong>Jalankan Evaluasi Test Set</strong> untuk menampilkan visualisasi evaluasi model <code>mobilenetv2_retinamnist_best.keras</code> seperti di Google Colab (Kurva ROC Multi-Kelas, Dual Confusion Matrix, Metrik Per Kelas, dan Galeri Prediksi).
+              Klik tombol <strong>Jalankan Evaluasi Test Set</strong> untuk menampilkan evaluasi lengkap model <code>mobilenetv2_retinamnist_best.keras</code> terhadap 400 citra uji RetinaMNIST.
             </div>
 
             <div id="evalResultsBox" hidden>
               <div class="eval-kpi-row">
-                <div class="eval-mini-kpi"><span>Accuracy</span><strong id="evalAcc">—</strong></div>
-                <div class="eval-mini-kpi"><span>Balanced Acc.</span><strong id="evalBalAcc">—</strong></div>
-                <div class="eval-mini-kpi"><span>Macro F1</span><strong id="evalMacroF1">—</strong></div>
-                <div class="eval-mini-kpi"><span>ROC-AUC (Macro)</span><strong id="evalAucMacro">—</strong></div>
-                <div class="eval-mini-kpi"><span>QWK Score</span><strong id="evalQwk">—</strong></div>
+                <div class="eval-mini-kpi" style="--kpi-accent:#3b5bdb">
+                  <span>Accuracy</span>
+                  <strong id="evalAcc">—</strong>
+                  <small>Keseluruhan</small>
+                </div>
+                <div class="eval-mini-kpi" style="--kpi-accent:#0ea5e9">
+                  <span>Balanced Acc.</span>
+                  <strong id="evalBalAcc">—</strong>
+                  <small>Rata-rata Recall</small>
+                </div>
+                <div class="eval-mini-kpi" style="--kpi-accent:#10b981">
+                  <span>Macro F1</span>
+                  <strong id="evalMacroF1">—</strong>
+                  <small>Keseimbangan Kelas</small>
+                </div>
+                <div class="eval-mini-kpi" style="--kpi-accent:#f59e0b">
+                  <span>ROC-AUC (Macro)</span>
+                  <strong id="evalAucMacro">—</strong>
+                  <small>Standar MedMNIST</small>
+                </div>
+                <div class="eval-mini-kpi" style="--kpi-accent:#8b5cf6">
+                  <span>QWK Score</span>
+                  <strong id="evalQwk">—</strong>
+                  <small>Kesepakatan Ordinal</small>
+                </div>
               </div>
 
               <div class="eval-charts-grid">
                 <div class="chart-box">
                   <h4 class="sub-heading">Kurva ROC Multi-Kelas (One-vs-Rest)</h4>
-                  <svg id="rocCurveSvg" class="chart-svg" viewBox="0 0 520 340" aria-label="Kurva ROC Multi-Kelas"></svg>
+                  <div id="rocLegendRow" class="roc-legend-row"></div>
+                  <svg id="rocCurveSvg" class="chart-svg" viewBox="0 0 520 310" aria-label="Kurva ROC Multi-Kelas"></svg>
                 </div>
                 <div class="chart-box">
                   <h4 class="sub-heading">Perbandingan Precision, Recall &amp; F1 Per Kelas (%)</h4>
@@ -535,6 +585,6 @@
   </div>
 
   <div id="chartTooltip" class="chart-tooltip" hidden></div>
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>

@@ -7,7 +7,8 @@ Aplikasi **Dashboard Web Analitik Medis** berbasis **FastAPI + HTML/CSS/JS** unt
 - **Upload Dataset `.npz`**: Unggah arsip `.npz` (seperti `retinamnist_224.npz`), pilih split (`test`, `val`, `train`) serta jumlah sampel, lalu lihat hasil prediksi dan perbandingan *ground truth* per gambar.
 - **KPI & Grafik Distribusi Kelas**: Ringkasan total citra dianalisis, proporsi terindikasi DR (`Kelas 1–4`), rata-rata *confidence*, kecepatan inferensi, serta diagram donat & bar distribusi kelas.
 - **Riwayat, Filter & Export CSV**: Tabel hasil klasifikasi lengkap dengan pencarian nama file, filter kelas, inspeksi detail probabilitas 5 kelas, dan ekspor ke CSV.
-- **Evaluasi Model (400 Citra Test Set)**: Hitung *Accuracy*, *Balanced Accuracy*, *Macro F1-Score*, *Quadratic Weighted Kappa (QWK)*, dan *Confusion Matrix 5×5* langsung di tab Evaluasi.
+- **Inferensi TTA 4-View**: Setiap klasifikasi (foto unggahan, `.npz`, maupun evaluasi test set) menggunakan *Test-Time Augmentation* 4-view (asli, flip horizontal, flip vertikal, flip keduanya) untuk menstabilkan prediksi citra retina yang *borderline* (`Accuracy 59,00%`, `Balanced Accuracy 55,32%`, `Macro F1 52,77%`, `ROC-AUC 0,8574`, `QWK 0,7519` pada 400 citra test RetinaMNIST).
+- **Evaluasi Model (400 Citra Test Set)**: Hitung *Accuracy*, *Balanced Accuracy*, *Macro F1-Score*, *ROC-AUC*, *Quadratic Weighted Kappa (QWK)*, Kurva ROC Multi-Kelas, dan *Confusion Matrix 5×5* langsung di tab Evaluasi.
 
 ## Struktur Folder
 - `app.py` — Backend API FastAPI + loader model `mobilenetv2_retinamnist_best.keras`

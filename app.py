@@ -171,6 +171,8 @@ def get_health_payload() -> Dict[str, Any]:
         "model_file_exists": model_exists,
         "tensorflow_available": tf_ok,
         "local_npz_exists": LOCAL_NPZ_PATH.exists(),
+        "tta_enabled": True,
+        "tta_views": 4,
         "load_error": _model_state["load_error"],
         "message": message,
     }
@@ -272,20 +274,38 @@ def array_to_jpeg_data_uri(arr_float32: np.ndarray, size: int = 160) -> str:
     return f"data:image/jpeg;base64,{b64}"
 
 
-def run_batch_inference(batch_arr: np.ndarray, batch_size: int = 32) -> Tuple[np.ndarray, float]:
-    """Run vectorized MobileNetV2 inference on (N, 224, 224, 3) float32 [0..255] array."""
-    model = ensure_model_loaded()
-    n = len(batch_arr)
-    t0 = time.perf_counter()
+def _forward_in_chunks(model: Any, arr: np.ndarray, batch_size: int = 32) -> np.ndarray:
+    """Run forward pass in chunks to keep memory usage bounded."""
+    n = len(arr)
     if n <= batch_size:
-        preds = model(batch_arr, training=False)
-        probs = np.asarray(preds, dtype=np.float64)
+        return np.asarray(model(arr, training=False), dtype=np.float64)
+    chunks = [
+        np.asarray(model(arr[start : start + batch_size], training=False), dtype=np.float64)
+        for start in range(0, n, batch_size)
+    ]
+    return np.vstack(chunks)
+
+
+def run_batch_inference(
+    batch_arr: np.ndarray,
+    batch_size: int = 32,
+    use_tta: bool = True,
+) -> Tuple[np.ndarray, float]:
+    """Run vectorized MobileNetV2 inference (with optional 4-view TTA) on (N, 224, 224, 3) float32 [0..255]."""
+    model = ensure_model_loaded()
+    t0 = time.perf_counter()
+
+    if use_tta:
+        views = (
+            batch_arr,
+            batch_arr[:, :, ::-1, :],
+            batch_arr[:, ::-1, :, :],
+            batch_arr[:, ::-1, ::-1, :],
+        )
+        probs = sum(_forward_in_chunks(model, view, batch_size=batch_size) for view in views) / len(views)
     else:
-        chunks = []
-        for start in range(0, n, batch_size):
-            chunk_preds = model(batch_arr[start : start + batch_size], training=False)
-            chunks.append(np.asarray(chunk_preds, dtype=np.float64))
-        probs = np.vstack(chunks)
+        probs = _forward_in_chunks(model, batch_arr, batch_size=batch_size)
+
     total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
     row_sums = np.sum(probs, axis=1, keepdims=True)
@@ -654,10 +674,12 @@ def evaluate_local_test_set() -> Dict[str, Any]:
     test_images = data["test_images"].astype(np.float32)
     test_labels = data["test_labels"].ravel().astype(np.int64)
 
-    probs, total_ms = run_batch_inference(test_images, batch_size=32)
+    probs, total_ms = run_batch_inference(test_images, batch_size=32, use_tta=True)
     y_pred = np.argmax(probs, axis=1)
 
     metrics = compute_metrics(test_labels, y_pred, num_classes=len(CLASS_INFO), y_prob=probs)
+    metrics["tta_enabled"] = True
+    metrics["tta_views"] = 4
     metrics["inference_ms"] = total_ms
     metrics["avg_ms_per_image"] = round(total_ms / len(test_labels), 2)
     metrics["classes"] = [{"id": c["id"], "label": c["label"], "badge_color": c["badge_color"]} for c in CLASS_INFO]

@@ -110,9 +110,12 @@ const els = {
   fullHistoryBody: document.getElementById("fullHistoryBody"),
 
   datasetOverviewSub: document.getElementById("datasetOverviewSub"),
-  datasetRgbChips: document.getElementById("datasetRgbChips"),
+  datasetSplitTabs: document.getElementById("datasetSplitTabs"),
   datasetDistSvg: document.getElementById("datasetDistSvg"),
-  datasetSplitsCards: document.getElementById("datasetSplitsCards"),
+  splitDonutSvg: document.getElementById("splitDonutSvg"),
+  splitDonutTotal: document.getElementById("splitDonutTotal"),
+  splitProportionBars: document.getElementById("splitProportionBars"),
+  datasetRgbBars: document.getElementById("datasetRgbBars"),
   runEvalBtn: document.getElementById("runEvalBtn"),
   runEvalSpinner: document.getElementById("runEvalSpinner"),
   runEvalText: document.getElementById("runEvalText"),
@@ -124,6 +127,7 @@ const els = {
   evalMacroF1: document.getElementById("evalMacroF1"),
   evalAucMacro: document.getElementById("evalAucMacro"),
   evalQwk: document.getElementById("evalQwk"),
+  rocLegendRow: document.getElementById("rocLegendRow"),
   rocCurveSvg: document.getElementById("rocCurveSvg"),
   perClassBarSvg: document.getElementById("perClassBarSvg"),
   cmRawWrap: document.getElementById("cmRawWrap"),
@@ -940,6 +944,11 @@ async function runNpzClassification() {
   }
 }
 
+let cachedDatasetOverview = null;
+let activeDatasetSplit = "all";
+
+const VIZ_CLASS_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#f97316", "#f43f5e"];
+
 async function loadDatasetOverview() {
   try {
     const res = await fetch("/api/dataset-overview");
@@ -948,120 +957,191 @@ async function loadDatasetOverview() {
       els.datasetOverviewSub.textContent = data.message;
       return;
     }
-    els.datasetOverviewSub.textContent = `${data.filename} (${data.size_mb} MB) • Total ${data.total_samples} citra (${data.image_shape.join("×")})`;
+    cachedDatasetOverview = data;
+    els.datasetOverviewSub.textContent = `${data.filename} (${data.size_mb} MB) • Total ${data.total_samples.toLocaleString("id-ID")} citra fundus (${data.image_shape.join("×")})`;
 
-    if (data.rgb_stats) {
-      els.datasetRgbChips.innerHTML = `
-        <span class="rgb-chip r">Train Mean R: ${data.rgb_stats.mean_255[0]} (${data.rgb_stats.mean_norm[0]})</span>
-        <span class="rgb-chip g">G: ${data.rgb_stats.mean_255[1]} (${data.rgb_stats.mean_norm[1]})</span>
-        <span class="rgb-chip b">B: ${data.rgb_stats.mean_255[2]} (${data.rgb_stats.mean_norm[2]})</span>
-      `;
-    }
-
-    renderDatasetDistChart(data);
-
-    els.datasetSplitsCards.innerHTML = "";
-    const splitLabels = { train: "Train Set", val: "Validation Set", test: "Test Set" };
-    Object.entries(data.splits).forEach(([key, info]) => {
-      const box = document.createElement("div");
-      box.className = "split-box";
-      const pills = info.class_counts
-        .map((cnt, cid) => `<span class="split-mini-pill">K${cid} (${CLASS_META[cid].label}): <strong>${cnt}</strong></span>`)
-        .join("");
-      box.innerHTML = `
-        <div class="split-box-top">
-          <span>${splitLabels[key] || key}</span>
-          <span>${info.count} citra</span>
-        </div>
-        <div class="split-class-pills">${pills}</div>
-      `;
-      els.datasetSplitsCards.appendChild(box);
-    });
+    renderDatasetDistChart(data, activeDatasetSplit);
+    renderSplitDonutAndBars(data);
+    renderDatasetRgbBars(data.rgb_stats);
   } catch (err) {
     els.datasetOverviewSub.textContent = "Gagal memuat ringkasan dataset.";
   }
 }
 
-function renderDatasetDistChart(overview) {
-  const panels = [
-    { key: "train", title: `Train (n=${overview.splits.train?.count || 0})`, x0: 25 },
-    { key: "val", title: `Validation (n=${overview.splits.val?.count || 0})`, x0: 340 },
-    { key: "test", title: `Test (n=${overview.splits.test?.count || 0})`, x0: 655 },
+function renderSplitDonutAndBars(overview) {
+  const splitDefs = [
+    { key: "train", label: "Train Set", color: "#3b5bdb" },
+    { key: "test", label: "Test Set", color: "#14b8a6" },
+    { key: "val", label: "Validation", color: "#38bdf8" },
   ];
-  const panelW = 280;
-  const chartH = 175;
-  const padL = 36;
+  const total = Math.max(overview.total_samples || 1, 1);
+  els.splitDonutTotal.textContent = overview.total_samples.toLocaleString("id-ID");
+
+  const radius = 50;
+  const circ = 2 * Math.PI * radius;
+  let offset = 0;
+  let svg = `<circle cx="75" cy="75" r="${radius}" fill="none" stroke="#eef2f7" stroke-width="18" />`;
+
+  els.splitProportionBars.innerHTML = "";
+  splitDefs.forEach((sp) => {
+    const cnt = overview.splits[sp.key]?.count || 0;
+    const pct = (cnt / total) * 100;
+    const dash = (cnt / total) * circ;
+    const tip = `<strong>${sp.label}</strong><br/>${cnt} citra (${pct.toFixed(1)}%)`;
+    svg += `<circle class="chart-hover-bar" data-tooltip="${escapeHtml(tip)}" cx="75" cy="75" r="${radius}" fill="none" stroke="${sp.color}" stroke-width="18" stroke-dasharray="${dash} ${circ - dash}" stroke-dashoffset="${-offset}" transform="rotate(-90 75 75)" />`;
+    offset += dash;
+
+    const row = document.createElement("div");
+    row.className = "prob-row";
+    row.innerHTML = `
+      <div class="prob-row-top">
+        <span class="prob-row-label">${sp.label}</span>
+        <span class="prob-row-pct">${cnt} (${pct.toFixed(1)}%)</span>
+      </div>
+      <div class="prob-track">
+        <div class="prob-fill" style="width:${pct}%;background:${sp.color}"></div>
+      </div>
+    `;
+    els.splitProportionBars.appendChild(row);
+  });
+
+  els.splitDonutSvg.innerHTML = svg;
+  attachChartTooltips(els.splitDonutSvg);
+}
+
+function renderDatasetRgbBars(rgbStats) {
+  if (!rgbStats) return;
+  const channels = [
+    { name: "Red Channel", mean: rgbStats.mean_255[0], std: rgbStats.std_255[0], norm: rgbStats.mean_norm[0], color: "#ef4444" },
+    { name: "Green Channel", mean: rgbStats.mean_255[1], std: rgbStats.std_255[1], norm: rgbStats.mean_norm[1], color: "#10b981" },
+    { name: "Blue Channel", mean: rgbStats.mean_255[2], std: rgbStats.std_255[2], norm: rgbStats.mean_norm[2], color: "#3b82f6" },
+  ];
+  els.datasetRgbBars.innerHTML = channels
+    .map((ch) => {
+      const pct = Math.min(100, (ch.mean / 255) * 100);
+      return `
+        <div class="rgb-bar-row">
+          <div class="rgb-bar-top">
+            <strong>${ch.name}</strong>
+            <span>μ=${ch.mean} (±${ch.std}) • norm ${ch.norm}</span>
+          </div>
+          <div class="prob-track">
+            <div class="prob-fill" style="width:${pct.toFixed(1)}%;background:${ch.color}"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function renderDatasetDistChart(overview, splitKey) {
+  let counts = [0, 0, 0, 0, 0];
+  let splitTitle = "Semua Split (Train + Val + Test)";
+  if (splitKey === "all") {
+    ["train", "val", "test"].forEach((k) => {
+      const arr = overview.splits[k]?.class_counts || [0, 0, 0, 0, 0];
+      arr.forEach((v, i) => {
+        counts[i] += v;
+      });
+    });
+  } else {
+    counts = overview.splits[splitKey]?.class_counts || [0, 0, 0, 0, 0];
+    const labelMap = { train: "Train Set", val: "Validation Set", test: "Test Set" };
+    splitTitle = labelMap[splitKey] || splitKey;
+  }
+
+  const totalSplit = counts.reduce((a, b) => a + b, 0) || 1;
+  const maxCnt = Math.max(...counts, 1);
+
+  const W = 640;
+  const H = 310;
+  const padL = 48;
+  const padR = 20;
   const padT = 36;
-  const barW = 34;
-  const gap = 12;
+  const padB = 54;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
 
   let svg = `<defs>`;
-  CLASS_META.forEach((c) => {
-    svg += `<linearGradient id="dsGrad${c.id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${c.color}" stop-opacity="0.95"/><stop offset="100%" stop-color="${c.color}" stop-opacity="0.68"/></linearGradient>`;
+  VIZ_CLASS_COLORS.forEach((color, cid) => {
+    svg += `<linearGradient id="dsModernGrad${cid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${color}" stop-opacity="0.96"/><stop offset="100%" stop-color="${color}" stop-opacity="0.65"/></linearGradient>`;
   });
   svg += `</defs>`;
 
-  panels.forEach((p) => {
-    const counts = overview.splits[p.key]?.class_counts || [0, 0, 0, 0, 0];
-    const totalSplit = counts.reduce((a, b) => a + b, 0) || 1;
-    const maxCnt = Math.max(...counts, 1);
-
-    svg += `<text x="${p.x0 + padL + (barW * 5 + gap * 4) / 2}" y="20" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">${p.title}</text>`;
-    [0, 0.5, 1].forEach((frac) => {
-      const y = padT + chartH * (1 - frac);
-      svg += `<line x1="${p.x0 + padL}" y1="${y.toFixed(1)}" x2="${p.x0 + panelW}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="3 3" />`;
-      svg += `<text x="${p.x0 + padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${Math.round(maxCnt * frac)}</text>`;
-    });
-
-    svg += `<line x1="${p.x0 + padL}" y1="${padT}" x2="${p.x0 + padL}" y2="${padT + chartH}" stroke="#94a3b8" />`;
-    svg += `<line x1="${p.x0 + padL}" y1="${padT + chartH}" x2="${p.x0 + panelW}" y2="${padT + chartH}" stroke="#94a3b8" />`;
-
-    counts.forEach((cnt, cid) => {
-      const x = p.x0 + padL + 8 + cid * (barW + gap);
-      const h = (cnt / maxCnt) * (chartH - 18);
-      const y = padT + chartH - h;
-      const pct = ((cnt / totalSplit) * 100).toFixed(1);
-      const tip = `<strong>${p.title}</strong><br/>Kelas ${cid} (${CLASS_META[cid].label}): <strong>${cnt} citra</strong> (${pct}%)`;
-      svg += `<rect class="chart-hover-bar" data-tooltip="${escapeHtml(tip)}" x="${x}" y="${y.toFixed(1)}" width="${barW}" height="${h.toFixed(1)}" rx="6" fill="url(#dsGrad${cid})" />`;
-      svg += `<text x="${x + barW / 2}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">${cnt}</text>`;
-      svg += `<text x="${x + barW / 2}" y="${padT + chartH + 16}" text-anchor="middle" font-size="11" font-weight="600" fill="#475569">K${cid}</text>`;
-    });
+  [0, 0.25, 0.5, 0.75, 1].forEach((frac) => {
+    const y = padT + plotH * (1 - frac);
+    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="4 4" />`;
+    svg += `<text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="#64748b">${Math.round(maxCnt * frac)}</text>`;
   });
 
-  svg += `<text x="480" y="254" text-anchor="middle" font-size="11" fill="#64748b">Kelas Label: K0 (No DR) • K1 (Mild) • K2 (Moderate) • K3 (Severe) • K4 (Proliferative DR)</text>`;
+  svg += `<line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#cbd5e1" />`;
+
+  const slotW = plotW / 5;
+  const barW = 58;
+  counts.forEach((cnt, cid) => {
+    const x = padL + cid * slotW + (slotW - barW) / 2;
+    const h = (cnt / maxCnt) * (plotH - 10);
+    const y = padT + plotH - h;
+    const pct = ((cnt / totalSplit) * 100).toFixed(1);
+    const shortLabel = CLASS_META[cid].label.replace("Proliferative DR", "Prolif. DR");
+    const tip = `<strong>${splitTitle}</strong><br/>Kelas ${cid}: ${CLASS_META[cid].label}<br/>Jumlah: <strong>${cnt} citra</strong> (${pct}%)`;
+
+    // Soft background track behind bar
+    svg += `<rect x="${x.toFixed(1)}" y="${padT}" width="${barW}" height="${plotH}" rx="10" fill="#eef2f7" opacity="0.55" />`;
+    svg += `<rect class="chart-hover-bar" data-tooltip="${escapeHtml(tip)}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW}" height="${h.toFixed(1)}" rx="10" fill="url(#dsModernGrad${cid})" />`;
+    svg += `<text x="${(x + barW / 2).toFixed(1)}" y="${(y - 16).toFixed(1)}" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">${cnt}</text>`;
+    svg += `<text x="${(x + barW / 2).toFixed(1)}" y="${(y - 4).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="600" fill="#64748b">${pct}%</text>`;
+    svg += `<text x="${(x + barW / 2).toFixed(1)}" y="${padT + plotH + 20}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#334155">Kelas ${cid}</text>`;
+    svg += `<text x="${(x + barW / 2).toFixed(1)}" y="${padT + plotH + 35}" text-anchor="middle" font-size="10.5" fill="#64748b">${shortLabel}</text>`;
+  });
+
   els.datasetDistSvg.innerHTML = svg;
   attachChartTooltips(els.datasetDistSvg);
 }
 
 function renderRocCurveSvg(rocCurves, macroAuc) {
+  els.rocLegendRow.innerHTML = `<span class="roc-legend-pill">Macro AUC: <strong>${Number(macroAuc).toFixed(4)}</strong></span>`;
+  (rocCurves || []).forEach((c, idx) => {
+    const col = VIZ_CLASS_COLORS[idx] || c.badge_color;
+    els.rocLegendRow.innerHTML += `
+      <span class="roc-legend-pill">
+        <span class="roc-legend-swatch" style="background:${col}"></span>
+        K${c.class_id} ${c.label}: <strong>${c.auc.toFixed(3)}</strong>
+      </span>
+    `;
+  });
+
   const W = 520;
-  const H = 340;
+  const H = 310;
   const padL = 48;
-  const padR = 20;
-  const padT = 20;
-  const padB = 46;
+  const padR = 16;
+  const padT = 16;
+  const padB = 44;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
   let svg = `<defs>`;
-  (rocCurves || []).forEach((c) => {
-    svg += `<linearGradient id="rocGrad${c.class_id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${c.badge_color}" stop-opacity="0.12"/><stop offset="100%" stop-color="${c.badge_color}" stop-opacity="0.0"/></linearGradient>`;
+  (rocCurves || []).forEach((c, idx) => {
+    const col = VIZ_CLASS_COLORS[idx] || c.badge_color;
+    svg += `<linearGradient id="rocGrad${c.class_id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${col}" stop-opacity="0.14"/><stop offset="100%" stop-color="${col}" stop-opacity="0.0"/></linearGradient>`;
   });
   svg += `</defs>`;
 
   [0, 0.25, 0.5, 0.75, 1].forEach((v) => {
     const x = padL + v * plotW;
     const y = padT + (1 - v) * plotH;
-    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="3 3" />`;
-    svg += `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${padT + plotH}" stroke="#e2e8f0" stroke-dasharray="3 3" />`;
+    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="4 4" />`;
+    svg += `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${padT + plotH}" stroke="#e2e8f0" stroke-dasharray="4 4" />`;
     svg += `<text x="${x.toFixed(1)}" y="${padT + plotH + 16}" text-anchor="middle" font-size="10" fill="#64748b">${v.toFixed(2)}</text>`;
     svg += `<text x="${padL - 8}" y="${(y + 3).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${v.toFixed(2)}</text>`;
   });
 
-  svg += `<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="none" stroke="#94a3b8" />`;
-  svg += `<line x1="${padL}" y1="${padT + plotH}" x2="${padL + plotW}" y2="${padT}" stroke="#64748b" stroke-width="1.4" stroke-dasharray="6 4" />`;
+  svg += `<line x1="${padL}" y1="${padT + plotH}" x2="${padL + plotW}" y2="${padT + plotH}" stroke="#cbd5e1" />`;
+  svg += `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#cbd5e1" />`;
+  svg += `<line x1="${padL}" y1="${padT + plotH}" x2="${padL + plotW}" y2="${padT}" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="6 4" />`;
 
-  (rocCurves || []).forEach((c) => {
+  (rocCurves || []).forEach((c, idx) => {
+    const col = VIZ_CLASS_COLORS[idx] || c.badge_color;
     const pts = c.fpr.map((fp, i) => ({
       x: padL + fp * plotW,
       y: padT + (1 - c.tpr[i]) * plotH,
@@ -1070,18 +1150,7 @@ function renderRocCurveSvg(rocCurves, macroAuc) {
     const areaD = `${pathD} L ${(padL + plotW).toFixed(1)} ${(padT + plotH).toFixed(1)} L ${padL} ${(padT + plotH).toFixed(1)} Z`;
     const tip = `<strong>Kelas ${c.class_id}: ${c.label}</strong><br/>ROC-AUC (OvR): <strong>${c.auc.toFixed(4)}</strong>`;
     svg += `<path d="${areaD}" fill="url(#rocGrad${c.class_id})" />`;
-    svg += `<path d="${pathD}" fill="none" stroke="${c.badge_color}" stroke-width="2.5" stroke-linecap="round" class="chart-hover-bar" data-tooltip="${escapeHtml(tip)}" />`;
-  });
-
-  // Legend box bottom-right inside plot
-  const legX = padL + plotW - 202;
-  const legY = padT + plotH - 124;
-  svg += `<rect x="${legX}" y="${legY}" width="194" height="116" rx="8" fill="rgba(255,255,255,0.94)" stroke="#cbd5e1" />`;
-  svg += `<text x="${legX + 10}" y="${legY + 17}" font-size="10.5" font-weight="700" fill="#0f172a">Macro AUC = ${Number(macroAuc).toFixed(4)}</text>`;
-  (rocCurves || []).forEach((c, idx) => {
-    const ry = legY + 35 + idx * 16;
-    svg += `<line x1="${legX + 10}" y1="${ry - 3}" x2="${legX + 26}" y2="${ry - 3}" stroke="${c.badge_color}" stroke-width="2.6" stroke-linecap="round" />`;
-    svg += `<text x="${legX + 32}" y="${ry}" font-size="10" fill="#334155">K${c.class_id} ${c.label} (${c.auc.toFixed(3)})</text>`;
+    svg += `<path d="${pathD}" fill="none" stroke="${col}" stroke-width="2.6" stroke-linecap="round" class="chart-hover-bar" data-tooltip="${escapeHtml(tip)}" />`;
   });
 
   svg += `<text x="${padL + plotW / 2}" y="${H - 8}" text-anchor="middle" font-size="11" font-weight="600" fill="#475569">False Positive Rate (1 - Specificity)</text>`;
@@ -1096,36 +1165,35 @@ function renderPerClassBarsSvg(perClass) {
   const H = 340;
   const padL = 44;
   const padR = 16;
-  const padT = 36;
+  const padT = 38;
   const padB = 46;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
   const series = [
-    { key: "precision", label: "Precision", color: "#0f766e" },
-    { key: "recall", label: "Recall", color: "#0284c7" },
-    { key: "f1", label: "F1-Score", color: "#d97706" },
+    { key: "precision", label: "Precision", color: "#3b5bdb" },
+    { key: "recall", label: "Recall", color: "#0ea5e9" },
+    { key: "f1", label: "F1-Score", color: "#10b981" },
   ];
 
   let svg = `<defs>`;
   series.forEach((s) => {
-    svg += `<linearGradient id="pcGrad_${s.key}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${s.color}" stop-opacity="0.96"/><stop offset="100%" stop-color="${s.color}" stop-opacity="0.7"/></linearGradient>`;
+    svg += `<linearGradient id="pcGrad_${s.key}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${s.color}" stop-opacity="0.96"/><stop offset="100%" stop-color="${s.color}" stop-opacity="0.68"/></linearGradient>`;
   });
   svg += `</defs>`;
 
   series.forEach((s, i) => {
     const lx = padL + i * 115;
-    svg += `<rect x="${lx}" y="10" width="12" height="12" rx="3" fill="${s.color}" />`;
+    svg += `<rect x="${lx}" y="10" width="12" height="12" rx="4" fill="${s.color}" />`;
     svg += `<text x="${lx + 18}" y="20" font-size="11" font-weight="600" fill="#334155">${s.label}</text>`;
   });
 
   [0, 25, 50, 75, 100].forEach((val) => {
     const y = padT + (1 - val / 100) * plotH;
-    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="3 3" />`;
+    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="4 4" />`;
     svg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${val}%</text>`;
   });
-  svg += `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#94a3b8" />`;
-  svg += `<line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#94a3b8" />`;
+  svg += `<line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#cbd5e1" />`;
 
   const groupW = plotW / Math.max(perClass.length, 1);
   const bw = 20;
@@ -1139,10 +1207,12 @@ function renderPerClassBarsSvg(perClass) {
       const x = gx + si * (bw + gap);
       const y = padT + plotH - h;
       const tip = `<strong>K${p.class_id}: ${p.label}</strong> (n=${p.support})<br/>${s.label}: <strong>${val.toFixed(2)}%</strong>`;
-      svg += `<rect class="chart-hover-bar" data-tooltip="${escapeHtml(tip)}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw}" height="${h.toFixed(1)}" rx="5" fill="url(#pcGrad_${s.key})" />`;
+      svg += `<rect x="${x.toFixed(1)}" y="${padT}" width="${bw}" height="${plotH}" rx="6" fill="#eef2f7" opacity="0.55" />`;
+      svg += `<rect class="chart-hover-bar" data-tooltip="${escapeHtml(tip)}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw}" height="${h.toFixed(1)}" rx="6" fill="url(#pcGrad_${s.key})" />`;
       svg += `<text x="${(x + bw / 2).toFixed(1)}" y="${(y - 4).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="700" fill="#334155">${Math.round(val)}</text>`;
     });
-    svg += `<text x="${(padL + idx * groupW + groupW / 2).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="middle" font-size="11" font-weight="600" fill="#475569">K${p.class_id}: ${p.label}</text>`;
+    const shortLbl = p.label.replace("Proliferative DR", "Prolif.");
+    svg += `<text x="${(padL + idx * groupW + groupW / 2).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="middle" font-size="11" font-weight="600" fill="#475569">K${p.class_id}: ${shortLbl}</text>`;
   });
 
   els.perClassBarSvg.innerHTML = svg;
@@ -1342,6 +1412,18 @@ els.clearHistoryBtn.addEventListener("click", () => {
 });
 
 els.runEvalBtn.addEventListener("click", runLocalTestEvaluation);
+
+els.datasetSplitTabs.querySelectorAll(".split-tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    activeDatasetSplit = btn.dataset.split;
+    els.datasetSplitTabs.querySelectorAll(".split-tab-btn").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    if (cachedDatasetOverview) {
+      renderDatasetDistChart(cachedDatasetOverview, activeDatasetSplit);
+    }
+  });
+});
 
 // Initialize
 fetchHealth(false);
