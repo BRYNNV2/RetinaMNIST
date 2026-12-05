@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RetinaScan AI — Dashboard Klasifikasi Diabetic Retinopathy</title>
   <link rel="icon" type="image/jpeg" href="/static/logo.jpeg" />
-  <link rel="stylesheet" href="/static/styles.css?v=14" />
+  <link rel="stylesheet" href="/static/styles.css?v=16" />
 </head>
 <body>
   <div class="dashboard-shell">
@@ -61,8 +61,8 @@
             <span id="sidebarStatusDot" class="dot-indicator"></span>
           </div>
           <strong id="sidebarModelStatus">Memeriksa...</strong>
-          <small id="sidebarModelFile">mobilenetv2_retinamnist_best.keras</small>
-          <small class="model-spec">224×224×3 • 5 Kelas • TTA 4-View</small>
+          <small id="sidebarModelFile">bpnn_best_model.keras</small>
+          <small id="sidebarModelSpec" class="model-spec">16 Fitur • BPNN • 5 Kelas</small>
           <button id="sidebarReloadBtn" type="button" class="btn-sidebar">
             Muat Ulang Model
           </button>
@@ -81,7 +81,7 @@
           </button>
           <div>
             <h1 id="topbarTitle">Dashboard Klasifikasi Diabetic Retinopathy</h1>
-            <p class="topbar-subtitle">CNN MobileNetV2 • Transfer Learning (RetinaMNIST)</p>
+            <p class="topbar-subtitle">BPNN (Backpropagation Neural Network) • 16 Fitur RGB, HSV &amp; GLCM (RetinaMNIST)</p>
           </div>
         </div>
       </header>
@@ -278,7 +278,7 @@
                 <h3>Menunggu Input Foto / Dataset</h3>
                 <p>
                   Unggah 1 atau beberapa foto retina maupun file <code>.npz</code> di sebelah kiri.
-                  Hasil prediksi MobileNetV2, probabilitas 5 kelas, dan ringkasan dashboard akan tampil otomatis di sini.
+                  Hasil prediksi BPNN (16 fitur RGB, HSV, GLCM), probabilitas 5 kelas, dan ringkasan dashboard akan tampil otomatis di sini.
                 </p>
               </div>
 
@@ -306,43 +306,40 @@
                   <div class="step-item" data-grade="4"><span>4</span><small>Prolif.</small></div>
                 </div>
 
-                <div class="prob-section gradcam-section" id="inspectorGradcamSection" hidden>
-                  <div class="gradcam-header">
+                <div class="prob-section bpnn-explain-section" id="inspectorBpnnSection" hidden>
+                  <div class="bpnn-explain-header">
                     <div>
-                      <h4>Visualisasi Grad-CAM (Explainable AI)</h4>
-                      <span class="gradcam-sub">Menyorot area retina yang paling memengaruhi keputusan MobileNetV2</span>
+                      <h4>Analisis 16 Fitur Ekstraksi &amp; Kontribusi BPNN</h4>
+                      <span class="gradcam-sub">Menampilkan citra hasil preprocessing, 5 fitur paling berpengaruh, serta nilai lengkap fitur RGB, HSV &amp; GLCM</span>
                     </div>
-                    <label class="gradcam-slider-wrap">
-                      <span>Opasitas <strong id="gradcamOpacityVal">70%</strong></span>
-                      <input id="gradcamOpacitySlider" type="range" min="0" max="100" value="70" />
-                    </label>
                   </div>
 
-                  <div class="gradcam-grid">
+                  <div class="bpnn-preview-grid">
                     <figure class="gradcam-frame">
-                      <img id="gradcamOrigImg" alt="Citra fundus retina asli" />
+                      <img id="bpnnOrigImg" alt="Citra fundus retina asli" />
                       <figcaption>Citra Fundus Asli</figcaption>
                     </figure>
                     <figure class="gradcam-frame">
-                      <div class="gradcam-overlay-stack">
-                        <img id="gradcamBaseImg" alt="Dasar citra fundus" />
-                        <img id="gradcamHeatImg" class="gradcam-heat-layer" alt="Peta panas Grad-CAM" />
-                      </div>
-                      <figcaption>Overlay Fokus Grad-CAM</figcaption>
+                      <img id="bpnnProcImg" alt="Hasil preprocessing Median dan CLAHE" />
+                      <figcaption>Citra Hasil Preprocessing</figcaption>
+                    </figure>
+                    <figure class="gradcam-frame">
+                      <img id="bpnnGrayImg" alt="Citra grayscale untuk ekstraksi GLCM" />
+                      <figcaption>Grayscale (Input GLCM)</figcaption>
                     </figure>
                   </div>
 
-                  <div class="gradcam-colorbar">
-                    <span>Aktivasi Rendah</span>
-                    <div class="gradcam-bar-fill"></div>
-                    <span>Fokus Utama</span>
+                  <div class="bpnn-top-wrap">
+                    <h5 class="bpnn-sub-title">Top 5 Fitur Paling Berpengaruh pada Keputusan BPNN</h5>
+                    <div id="bpnnTopFeatures" class="bpnn-top-bars"></div>
                   </div>
 
-                  <div class="gradcam-meta-row">
-                    <span id="gradcamFocusRegion" class="rgb-chip"></span>
-                    <span id="gradcamAreaPct" class="rgb-chip"></span>
+                  <div class="bpnn-all-wrap">
+                    <h5 class="bpnn-sub-title">Nilai 16 Fitur Ekstraksi (RGB: 6 • HSV: 6 • GLCM: 4)</h5>
+                    <div id="bpnnFeatureGrid" class="bpnn-feature-groups"></div>
                   </div>
-                  <p id="gradcamNote" class="gradcam-note"></p>
+
+                  <p id="bpnnExplainNote" class="gradcam-note"></p>
                 </div>
 
                 <div class="prob-section">
@@ -362,7 +359,7 @@
                 </div>
 
                 <div class="disclaimer">
-                  <strong>Catatan Akademis:</strong> Hasil ini dihasilkan oleh model riset MobileNetV2 pada dataset RetinaMNIST dan bukan pengganti diagnosis resmi dokter spesialis mata.
+                  <strong>Catatan Akademis:</strong> Hasil ini dihasilkan oleh model riset BPNN 16 Fitur (RGB, HSV, GLCM) pada dataset RetinaMNIST dan bukan pengganti diagnosis resmi dokter spesialis mata.
                 </div>
               </div>
             </div>
@@ -509,10 +506,22 @@
             </div>
           </div>
 
+          <div id="bpnnComparisonCard" class="card eval-suite-card">
+            <div class="card-header">
+              <div>
+                <h2>Perbandingan 3 Konfigurasi BPNN (Model 1 vs Model 2 vs Model 3)</h2>
+                <p class="card-subtitle">Pemilihan model terbaik memprioritaskan <strong>Macro F1</strong> pada Validation Set, diikuti evaluasi akhir di 400 citra Test Set.</p>
+              </div>
+            </div>
+            <div id="bpnnComparisonWrap" class="table-scroll">
+              <div class="table-empty">Memuat ringkasan eksperimen 3 konfigurasi BPNN...</div>
+            </div>
+          </div>
+
           <div class="card eval-suite-card">
             <div class="card-header">
               <div>
-                <h2>Evaluasi Model pada Test Set (400 Citra)</h2>
+                <h2>Evaluasi Model Terbaik pada Test Set (400 Citra)</h2>
                 <p class="card-subtitle">Metrik benchmark MedMNIST+, Kurva ROC Multi-Kelas, Dual Confusion Matrix, dan Galeri Prediksi.</p>
               </div>
               <button id="runEvalBtn" type="button" class="btn-primary btn-sm">
@@ -524,7 +533,7 @@
             <div id="evalErrorBox" class="inline-error" hidden></div>
 
             <div id="evalEmpty" class="table-empty">
-              Klik tombol <strong>Jalankan Evaluasi Test Set</strong> untuk menampilkan evaluasi lengkap model <code>mobilenetv2_retinamnist_best.keras</code> terhadap 400 citra uji RetinaMNIST.
+              Klik tombol <strong>Jalankan Evaluasi Test Set</strong> untuk menampilkan evaluasi lengkap model <code>bpnn_best_model.keras</code> terhadap 400 citra uji RetinaMNIST.
             </div>
 
             <div id="evalResultsBox" hidden>
@@ -635,6 +644,6 @@
   </div>
 
   <div id="chartTooltip" class="chart-tooltip" hidden></div>
-  <script src="/static/app.js?v=14"></script>
+  <script src="/static/app.js?v=16"></script>
 </body>
 </html>

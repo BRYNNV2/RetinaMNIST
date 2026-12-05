@@ -32,6 +32,7 @@ const els = {
   sidebarStatusDot: document.getElementById("sidebarStatusDot"),
   sidebarModelStatus: document.getElementById("sidebarModelStatus"),
   sidebarModelFile: document.getElementById("sidebarModelFile"),
+  sidebarModelSpec: document.getElementById("sidebarModelSpec"),
   sidebarReloadBtn: document.getElementById("sidebarReloadBtn"),
   alertReloadBtn: document.getElementById("alertReloadBtn"),
   setupAlert: document.getElementById("setupAlert"),
@@ -80,15 +81,13 @@ const els = {
   inspectorSubtitle: document.getElementById("inspectorSubtitle"),
   inspectorConfidence: document.getElementById("inspectorConfidence"),
   inspectorGroundTruth: document.getElementById("inspectorGroundTruth"),
-  inspectorGradcamSection: document.getElementById("inspectorGradcamSection"),
-  gradcamOpacitySlider: document.getElementById("gradcamOpacitySlider"),
-  gradcamOpacityVal: document.getElementById("gradcamOpacityVal"),
-  gradcamOrigImg: document.getElementById("gradcamOrigImg"),
-  gradcamBaseImg: document.getElementById("gradcamBaseImg"),
-  gradcamHeatImg: document.getElementById("gradcamHeatImg"),
-  gradcamFocusRegion: document.getElementById("gradcamFocusRegion"),
-  gradcamAreaPct: document.getElementById("gradcamAreaPct"),
-  gradcamNote: document.getElementById("gradcamNote"),
+  inspectorBpnnSection: document.getElementById("inspectorBpnnSection"),
+  bpnnOrigImg: document.getElementById("bpnnOrigImg"),
+  bpnnProcImg: document.getElementById("bpnnProcImg"),
+  bpnnGrayImg: document.getElementById("bpnnGrayImg"),
+  bpnnTopFeatures: document.getElementById("bpnnTopFeatures"),
+  bpnnFeatureGrid: document.getElementById("bpnnFeatureGrid"),
+  bpnnExplainNote: document.getElementById("bpnnExplainNote"),
   inspectorProbBars: document.getElementById("inspectorProbBars"),
   inspectorRgbEmpty: document.getElementById("inspectorRgbEmpty"),
   inspectorRgbSection: document.getElementById("inspectorRgbSection"),
@@ -127,6 +126,8 @@ const els = {
   splitDonutTotal: document.getElementById("splitDonutTotal"),
   splitProportionBars: document.getElementById("splitProportionBars"),
   datasetRgbBars: document.getElementById("datasetRgbBars"),
+  bpnnComparisonCard: document.getElementById("bpnnComparisonCard"),
+  bpnnComparisonWrap: document.getElementById("bpnnComparisonWrap"),
   runEvalBtn: document.getElementById("runEvalBtn"),
   runEvalSpinner: document.getElementById("runEvalSpinner"),
   runEvalText: document.getElementById("runEvalText"),
@@ -184,17 +185,22 @@ function hideUploadError() {
 
 function renderHealth(data) {
   els.sidebarStatusDot.classList.remove("ready", "error");
-  els.sidebarModelFile.textContent = data.model_filename || "mobilenetv2_retinamnist_best.keras";
+  els.sidebarModelFile.textContent = data.model_filename || "bpnn_best_model.keras";
+  els.sidebarModelSpec.textContent = `${data.architecture || "16 -> 32 -> 16 -> 5"} • 16 Fitur`;
 
   if (data.model_loaded) {
     els.sidebarStatusDot.classList.add("ready");
-    els.sidebarModelStatus.textContent = "Aktif (MobileNetV2)";
+    els.sidebarModelStatus.textContent = `Aktif (BPNN • ${data.best_model_name || "Terbaik"})`;
     els.setupAlert.hidden = true;
   } else {
     els.sidebarStatusDot.classList.add("error");
     els.sidebarModelStatus.textContent = "Belum Siap";
     els.setupAlert.hidden = false;
     els.setupAlertText.textContent = data.message;
+  }
+
+  if (data.comparison_results) {
+    renderBpnnComparison(data.comparison_results, data.best_model_name);
   }
 }
 
@@ -397,28 +403,118 @@ function renderInspector(rec) {
 
   els.inspectorClinicalSummary.textContent = rec.clinical_summary;
   els.inspectorRecommendation.textContent = rec.recommendation;
-  renderGradcam(rec);
+  renderBpnnExplanation(rec);
   renderRgbHistogram(rec.rgb_stats);
 }
 
-function renderGradcam(rec) {
-  const gc = rec.gradcam;
-  if (!gc || !gc.heatmap_url) {
-    els.inspectorGradcamSection.hidden = true;
+function renderBpnnExplanation(rec) {
+  const exp = rec.bpnn_explanation;
+  if (!exp || !Array.isArray(exp.features)) {
+    els.inspectorBpnnSection.hidden = true;
     return;
   }
-  els.inspectorGradcamSection.hidden = false;
-  els.gradcamOrigImg.src = rec.previewUrl;
-  els.gradcamBaseImg.src = rec.previewUrl;
-  els.gradcamHeatImg.src = gc.heatmap_url;
+  els.inspectorBpnnSection.hidden = false;
+  els.bpnnOrigImg.src = rec.previewUrl || "";
+  els.bpnnProcImg.src = exp.preprocessed_url || rec.previewUrl || "";
+  els.bpnnGrayImg.src = exp.grayscale_url || rec.previewUrl || "";
 
-  const opacityPct = Number(els.gradcamOpacitySlider.value || 70);
-  els.gradcamOpacityVal.textContent = `${opacityPct}%`;
-  els.gradcamHeatImg.style.opacity = String(opacityPct / 100);
+  const topList = exp.top_features || [];
+  const maxImp = Math.max(...topList.map((f) => Number(f.importance_pct) || 0), 1);
+  els.bpnnTopFeatures.innerHTML = "";
+  topList.forEach((f) => {
+    const row = document.createElement("div");
+    row.className = "bpnn-top-row";
+    const meta = document.createElement("div");
+    meta.className = "bpnn-top-meta";
+    const nameEl = document.createElement("span");
+    nameEl.className = "bpnn-top-name";
+    nameEl.textContent = `[${f.group}] ${f.label}`;
+    const valEl = document.createElement("span");
+    valEl.className = "bpnn-top-val";
+    valEl.textContent = `Nilai: ${Number(f.raw_value).toFixed(4)} • Pengaruh: ${f.importance_pct}%`;
+    meta.append(nameEl, valEl);
 
-  els.gradcamFocusRegion.textContent = `Area Fokus: ${gc.focus_region}`;
-  els.gradcamAreaPct.textContent = `Cakupan Aktivasi Tinggi: ${gc.high_activation_pct}%`;
-  els.gradcamNote.textContent = `Model memfokuskan perhatian terutama pada area ${gc.focus_region.toLowerCase()} saat mengklasifikasikan citra sebagai Kelas ${gc.target_class} (${gc.target_label}).`;
+    const track = document.createElement("div");
+    track.className = "prob-track";
+    const fill = document.createElement("div");
+    fill.className = "prob-fill";
+    fill.style.width = `${Math.max((Number(f.importance_pct) / maxImp) * 100, 4).toFixed(1)}%`;
+    fill.style.backgroundColor = rec.badge_color || "#3b5bdb";
+    track.appendChild(fill);
+
+    row.append(meta, track);
+    els.bpnnTopFeatures.appendChild(row);
+  });
+
+  const groups = [
+    { key: "RGB", title: "Warna RGB (6 Fitur)" },
+    { key: "HSV", title: "Warna HSV (6 Fitur)" },
+    { key: "GLCM", title: "Tekstur GLCM (4 Fitur)" },
+  ];
+  els.bpnnFeatureGrid.innerHTML = "";
+  groups.forEach((grp) => {
+    const card = document.createElement("div");
+    card.className = "bpnn-group-card";
+    const heading = document.createElement("h6");
+    heading.className = "bpnn-group-title";
+    heading.textContent = grp.title;
+    card.appendChild(heading);
+
+    exp.features
+      .filter((f) => f.group === grp.key)
+      .forEach((f) => {
+        const fRow = document.createElement("div");
+        fRow.className = "bpnn-feature-row";
+        const lbl = document.createElement("span");
+        lbl.textContent = f.label;
+        const val = document.createElement("strong");
+        val.textContent = Number(f.raw_value).toFixed(4);
+        fRow.append(lbl, val);
+        card.appendChild(fRow);
+      });
+    els.bpnnFeatureGrid.appendChild(card);
+  });
+
+  els.bpnnExplainNote.textContent = exp.summary_note || "";
+}
+
+function renderBpnnComparison(comparisonResults, bestModelName) {
+  if (!els.bpnnComparisonWrap) return;
+  if (!Array.isArray(comparisonResults) || !comparisonResults.length) {
+    els.bpnnComparisonWrap.innerHTML =
+      '<div class="table-empty">Data perbandingan 3 konfigurasi BPNN belum tersedia. Jalankan <code>train_bpnn_experiments.py</code>.</div>';
+    return;
+  }
+
+  let html =
+    '<table class="data-table"><thead><tr>' +
+    "<th>Konfigurasi</th><th>Arsitektur</th><th>LR</th><th>Epoch</th>" +
+    "<th>Val Acc</th><th>Val Macro F1</th><th>Test Acc</th><th>Test Macro F1</th>" +
+    "<th>Precision</th><th>Recall</th><th>ROC-AUC</th>" +
+    "</tr></thead><tbody>";
+
+  comparisonResults.forEach((row) => {
+    const isWinner = row.name === bestModelName;
+    const valM = row.val_metrics || {};
+    const testM = row.test_metrics || {};
+    const winnerBadge = isWinner ? '<span class="winner-pill">Terbaik</span>' : "";
+    html += `<tr class="${isWinner ? "bpnn-winner-row" : ""}">
+      <td><strong>${escapeHtml(row.name)}</strong>${winnerBadge}</td>
+      <td><code>${escapeHtml(row.architecture)}</code></td>
+      <td>${row.learning_rate}</td>
+      <td>${row.epochs_ran}/${row.max_epochs}</td>
+      <td>${valM.accuracy ?? "—"}%</td>
+      <td><strong>${valM.macro_f1 ?? "—"}%</strong></td>
+      <td>${testM.accuracy ?? "—"}%</td>
+      <td><strong>${testM.macro_f1 ?? "—"}%</strong></td>
+      <td>${testM.macro_precision ?? "—"}%</td>
+      <td>${testM.macro_recall ?? "—"}%</td>
+      <td>${testM.macro_auc ?? "—"}</td>
+    </tr>`;
+  });
+
+  html += "</tbody></table>";
+  els.bpnnComparisonWrap.innerHTML = html;
 }
 
 function buildSmoothPath(points, minY, maxY) {
@@ -1322,6 +1418,9 @@ async function runLocalTestEvaluation() {
     els.cmRawWrap.innerHTML = renderConfusionMatrixTable(data.confusion_matrix, false);
     els.cmNormWrap.innerHTML = renderConfusionMatrixTable(data.cm_normalized, true);
     renderEvalSampleGrid(data.sample_predictions);
+    if (data.model_comparison) {
+      renderBpnnComparison(data.model_comparison, data.best_model_name);
+    }
 
     // Per-class metrics table
     let mHtml = '<table class="data-table"><thead><tr><th>Kelas</th><th>Precision</th><th>Recall</th><th>F1-Score</th><th>Support</th></tr></thead><tbody>';
@@ -1482,12 +1581,6 @@ els.clearHistoryBtn.addEventListener("click", () => {
 });
 
 els.runEvalBtn.addEventListener("click", runLocalTestEvaluation);
-
-els.gradcamOpacitySlider.addEventListener("input", () => {
-  const val = Number(els.gradcamOpacitySlider.value || 70);
-  els.gradcamOpacityVal.textContent = `${val}%`;
-  els.gradcamHeatImg.style.opacity = String(val / 100);
-});
 
 els.datasetSplitTabs.querySelectorAll(".split-tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {

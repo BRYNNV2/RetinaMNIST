@@ -943,7 +943,123 @@ button {
   font-size: 0.9rem;
 }
 
-/* GRAD-CAM EXPLAINABLE AI */
+/* BPNN 16 FEATURES EXPLANATION */
+.bpnn-explain-section {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.bpnn-explain-header h4 {
+  margin: 0 0 2px;
+}
+
+.bpnn-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.bpnn-sub-title {
+  margin: 12px 0 8px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.bpnn-top-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bpnn-top-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bpnn-top-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.78rem;
+  gap: 8px;
+}
+
+.bpnn-top-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bpnn-top-val {
+  color: var(--text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bpnn-feature-groups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.bpnn-group-card {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 10px;
+}
+
+.bpnn-group-title {
+  margin: 0 0 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--primary);
+}
+
+.bpnn-feature-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.75rem;
+  padding: 3px 0;
+  border-bottom: 1px dashed #e2e8f0;
+  gap: 6px;
+}
+
+.bpnn-feature-row:last-child {
+  border-bottom: none;
+}
+
+.bpnn-feature-row span {
+  color: var(--text-muted);
+}
+
+.bpnn-feature-row strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.winner-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #15803d;
+  font-size: 0.68rem;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.bpnn-winner-row {
+  background: #f0fdf4;
+}
 .gradcam-section {
   padding: 14px;
   border-radius: 12px;
@@ -1750,7 +1866,9 @@ button {
   .npz-options,
   .eval-kpi-row,
   .eval-sample-grid,
-  .grade-grid {
+  .grade-grid,
+  .bpnn-preview-grid,
+  .bpnn-feature-groups {
     grid-template-columns: 1fr;
   }
   .dist-chart-wrap,

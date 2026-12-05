@@ -10,12 +10,13 @@ RUN pip install --no-cache-dir \
     "python-multipart>=0.0.9" \
     "pillow>=10.0.0" \
     "numpy>=1.26.0" \
+    "opencv-python-headless>=4.10.0" \
     "tensorflow-cpu>=2.16.0"
 
 COPY app.py .
 COPY static ./static
-# Copy the trained Keras model if present in the build context
-COPY mobilenetv2_retinamnist_best.keras* ./
+# Copy the trained Keras model(s) if present in the build context
+COPY mobilenetv2_*.keras ./
 
 ENV PORT=7860
 EXPOSE 7860

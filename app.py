@@ -12,13 +12,30 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 
+from bpnn_features import (
+    FEATURE_GROUPS,
+    FEATURE_LABELS,
+    FEATURE_NAMES,
+    encode_preprocessed_previews,
+    extract_features_batch,
+    transform_scaler,
+)
+
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 LOCAL_NPZ_PATH = BASE_DIR / "retinamnist_224.npz"
 
-DEFAULT_MODEL_NAME = "mobilenetv2_retinamnist_best.keras"
-RAW_MODEL_PATH = os.environ.get("MODEL_PATH", DEFAULT_MODEL_NAME)
-MODEL_PATH = Path(RAW_MODEL_PATH) if Path(RAW_MODEL_PATH).is_absolute() else (BASE_DIR / RAW_MODEL_PATH)
+PREFERRED_MODEL_NAMES = ("bpnn_best_model.keras",)
+BPNN_ARTIFACTS_PATH = BASE_DIR / "bpnn_artifacts.json"
+
+RAW_MODEL_PATH = os.environ.get("MODEL_PATH")
+if RAW_MODEL_PATH:
+    MODEL_PATH = Path(RAW_MODEL_PATH) if Path(RAW_MODEL_PATH).is_absolute() else (BASE_DIR / RAW_MODEL_PATH)
+else:
+    MODEL_PATH = next(
+        (BASE_DIR / name for name in PREFERRED_MODEL_NAMES if (BASE_DIR / name).exists()),
+        BASE_DIR / PREFERRED_MODEL_NAMES[0],
+    )
 
 MAX_IMAGE_BYTES = 15 * 1024 * 1024  # 15 MB per image
 MAX_BATCH_FILES = 50
@@ -102,6 +119,14 @@ _model_state: Dict[str, Any] = {
     "model": None,
     "loaded": False,
     "tensorflow_available": False,
+    "artifacts": None,
+    "scaler_mean": None,
+    "scaler_std": None,
+    "use_median": True,
+    "use_clahe": True,
+    "best_model_name": "Model BPNN",
+    "architecture": "16 -> 32 -> 16 -> 5",
+    "comparison_results": [],
     "load_error": None,
 }
 _dataset_overview_cache: Optional[Dict[str, Any]] = None
@@ -109,7 +134,7 @@ _local_eval_cache: Optional[Dict[str, Any]] = None
 
 
 def try_load_model() -> Dict[str, Any]:
-    """Load the Keras MobileNetV2 model lazily without crashing server startup."""
+    """Load the trained Keras BPNN model and its StandardScaler/preprocessing artifacts."""
     global _local_eval_cache
     try:
         import tensorflow as tf  # noqa: F401
@@ -131,48 +156,101 @@ def try_load_model() -> Dict[str, Any]:
         _model_state["loaded"] = False
         _model_state["load_error"] = (
             f"File model '{MODEL_PATH.name}' belum ditemukan di '{MODEL_PATH.parent}'. "
-            "Salin file hasil training dari Google Colab ke folder project lalu klik 'Muat Ulang Model'."
+            "Jalankan 'train_bpnn_experiments.py' untuk melatih model BPNN terbaik."
+        )
+        return get_health_payload()
+
+    if not BPNN_ARTIFACTS_PATH.exists():
+        _model_state["model"] = None
+        _model_state["loaded"] = False
+        _model_state["load_error"] = (
+            f"File artefak '{BPNN_ARTIFACTS_PATH.name}' (parameter StandardScaler & hasil eksperimen BPNN) "
+            f"belum ditemukan di '{BPNN_ARTIFACTS_PATH.parent}'. Jalankan 'train_bpnn_experiments.py' terlebih dahulu."
         )
         return get_health_payload()
 
     try:
+        with open(BPNN_ARTIFACTS_PATH, "r", encoding="utf-8") as fh:
+            artifacts = json.load(fh)
+
+        scaler_mean = np.asarray(artifacts["scaler_mean"], dtype=np.float32)
+        scaler_std = np.asarray(artifacts["scaler_std"], dtype=np.float32)
+        if scaler_mean.shape != (len(FEATURE_NAMES),) or scaler_std.shape != (len(FEATURE_NAMES),):
+            raise ValueError("Dimensi scaler_mean/scaler_std tidak sesuai dengan 16 fitur BPNN.")
+
+        prep = artifacts.get("preprocessing", {})
+        use_median = bool(prep.get("use_median", True))
+        use_clahe = bool(prep.get("use_clahe", True))
+
         loaded_model = keras.models.load_model(str(MODEL_PATH), compile=False)
+
         _model_state["model"] = loaded_model
         _model_state["loaded"] = True
+        _model_state["artifacts"] = artifacts
+        _model_state["scaler_mean"] = scaler_mean
+        _model_state["scaler_std"] = scaler_std
+        _model_state["use_median"] = use_median
+        _model_state["use_clahe"] = use_clahe
+        _model_state["best_model_name"] = str(artifacts.get("best_model_name", "BPNN Terbaik"))
+        _model_state["architecture"] = str(artifacts.get("architecture", "16 -> ... -> 5"))
+        _model_state["comparison_results"] = artifacts.get("comparison_results", [])
         _model_state["load_error"] = None
         _local_eval_cache = None
     except Exception as exc:
         _model_state["model"] = None
         _model_state["loaded"] = False
-        _model_state["load_error"] = f"Gagal memuat model '{MODEL_PATH.name}': {exc}"
+        _model_state["load_error"] = f"Gagal memuat model BPNN '{MODEL_PATH.name}': {exc}"
 
     return get_health_payload()
 
 
 def get_health_payload() -> Dict[str, Any]:
     model_exists = MODEL_PATH.exists()
+    artifacts_exists = BPNN_ARTIFACTS_PATH.exists()
     loaded = bool(_model_state["loaded"])
     tf_ok = bool(_model_state["tensorflow_available"])
+    use_median = bool(_model_state["use_median"])
+    use_clahe = bool(_model_state["use_clahe"])
+
+    prep_parts = ["Grayscale (GLCM)", "Normalisasi [0,1]"]
+    if use_median:
+        prep_parts.append("Median Filter 3x3")
+    if use_clahe:
+        prep_parts.append("CLAHE (LAB)")
+    prep_parts.append("StandardScaler (16 Fitur)")
+    prep_summary = " • ".join(prep_parts)
 
     if loaded:
-        message = f"Model '{MODEL_PATH.name}' aktif dan siap melakukan klasifikasi."
+        message = (
+            f"Model BPNN '{_model_state['best_model_name']}' ({_model_state['architecture']}) "
+            "aktif dan siap melakukan klasifikasi 16 fitur."
+        )
     elif _model_state["load_error"]:
         message = _model_state["load_error"]
     elif not model_exists:
         message = f"Menunggu file model '{MODEL_PATH.name}' di '{MODEL_PATH.parent}'."
+    elif not artifacts_exists:
+        message = f"Menunggu file artefak '{BPNN_ARTIFACTS_PATH.name}' di '{BPNN_ARTIFACTS_PATH.parent}'."
     else:
-        message = "Model belum dimuat."
+        message = "Model BPNN belum dimuat."
 
     return {
         "status": "ready" if loaded else "model_unavailable",
+        "model_type": "BPNN",
         "model_loaded": loaded,
         "model_path": str(MODEL_PATH),
         "model_filename": MODEL_PATH.name,
         "model_file_exists": model_exists,
+        "artifacts_file_exists": artifacts_exists,
         "tensorflow_available": tf_ok,
         "local_npz_exists": LOCAL_NPZ_PATH.exists(),
-        "tta_enabled": True,
-        "tta_views": 4,
+        "best_model_name": _model_state["best_model_name"],
+        "architecture": _model_state["architecture"],
+        "num_features": len(FEATURE_NAMES),
+        "uses_median": use_median,
+        "uses_clahe": use_clahe,
+        "preprocessing_summary": prep_summary,
+        "comparison_results": _model_state["comparison_results"],
         "load_error": _model_state["load_error"],
         "message": message,
     }
@@ -198,10 +276,7 @@ def ensure_model_loaded() -> Any:
 
 
 def preprocess_image_bytes(image_bytes: bytes) -> np.ndarray:
-    """
-    Decode image bytes, convert to RGB, resize to 224x224, and return float32 [0, 255] array.
-    Pixel scaling to [-1, 1] is handled inside the saved MobileNetV2 Keras model via layers.Rescaling.
-    """
+    """Decode image bytes, convert to RGB, resize to 224x224, and return float32 [0, 255] array."""
     try:
         with Image.open(io.BytesIO(image_bytes)) as img:
             rgb_img = img.convert("RGB").resize((224, 224), Image.Resampling.BILINEAR)
@@ -239,7 +314,7 @@ def preprocess_image_array(arr: np.ndarray) -> np.ndarray:
 
 
 def compute_rgb_stats(img_arr: np.ndarray, bins: int = 32) -> Dict[str, Any]:
-    """Compute per-channel RGB mean/std and intensity histograms (0..255) for Colab-style EDA."""
+    """Compute per-channel RGB mean/std and intensity histograms (0..255)."""
     arr = np.clip(np.asarray(img_arr, dtype=np.float32), 0.0, 255.0)
     mean_255 = [round(float(x), 2) for x in arr.mean(axis=(0, 1))]
     std_255 = [round(float(x), 2) for x in arr.std(axis=(0, 1))]
@@ -263,7 +338,7 @@ def compute_rgb_stats(img_arr: np.ndarray, bins: int = 32) -> Dict[str, Any]:
 
 
 def array_to_jpeg_data_uri(arr_float32: np.ndarray, size: int = 160) -> str:
-    """Encode a (224, 224, 3) float32 [0..255] image into a compact JPEG data URI for dashboard rendering."""
+    """Encode a (224, 224, 3) float32 [0..255] image into a compact JPEG data URI."""
     uint8_img = np.clip(arr_float32, 0, 255).astype(np.uint8)
     with Image.fromarray(uint8_img) as pil_img:
         if size and pil_img.size != (size, size):
@@ -274,129 +349,8 @@ def array_to_jpeg_data_uri(arr_float32: np.ndarray, size: int = 160) -> str:
     return f"data:image/jpeg;base64,{b64}"
 
 
-def _build_gradcam_lut() -> np.ndarray:
-    """Build 256-entry RGBA Jet/Medical colormap LUT with smooth transparency on low activations."""
-    lut = np.zeros((256, 4), dtype=np.uint8)
-    for i in range(256):
-        t = i / 255.0
-        r = max(0.0, min(1.0, 1.5 - abs(4.0 * t - 3.0)))
-        g = max(0.0, min(1.0, 1.5 - abs(4.0 * t - 2.0)))
-        b = max(0.0, min(1.0, 1.5 - abs(4.0 * t - 1.0)))
-        alpha = 0.0 if t < 0.08 else (min(1.0, (t - 0.08) / 0.92) ** 0.75) * 235.0
-        lut[i] = [int(round(r * 255)), int(round(g * 255)), int(round(b * 255)), int(round(alpha))]
-    return lut
-
-
-_GRADCAM_LUT_RGBA = _build_gradcam_lut()
-
-
-def _describe_focus_region(cam_7x7: np.ndarray) -> str:
-    peak_idx = int(np.argmax(cam_7x7))
-    r, c = divmod(peak_idx, cam_7x7.shape[1])
-    if 2 <= r <= 4 and 2 <= c <= 4:
-        return "Tengah / Makula"
-    if r <= 3 and c <= 3:
-        return "Kuadran Kiri Atas"
-    if r <= 3:
-        return "Kuadran Kanan Atas"
-    if c <= 3:
-        return "Kuadran Kiri Bawah"
-    return "Kuadran Kanan Bawah"
-
-
-def compute_gradcam_batch(
-    batch_arr: np.ndarray,
-    target_classes: List[int],
-    batch_size: int = 32,
-) -> List[Optional[Dict[str, Any]]]:
-    """Compute Grad-CAM RGBA heatmaps and overlays for (N, 224, 224, 3) float32 [0..255] images."""
-    import tensorflow as tf
-
-    model = ensure_model_loaded()
-    try:
-        rescale_layer = model.get_layer("mobilenetv2_rescale")
-        base_model = model.get_layer("mobilenetv2_1.00_224")
-        gap_layer = model.get_layer("global_avg_pool")
-        dense_layer = model.get_layer("dense_128")
-        pred_layer = model.get_layer("predictions")
-    except ValueError:
-        return [None] * len(batch_arr)
-
-    n = len(batch_arr)
-    feat_chunks = []
-    for start in range(0, n, batch_size):
-        chunk = tf.convert_to_tensor(batch_arr[start : start + batch_size], dtype=tf.float32)
-        scaled = rescale_layer(chunk)
-        feats = base_model(scaled, training=False)
-        feat_chunks.append(feats.numpy())
-    conv_features = np.concatenate(feat_chunks, axis=0)
-
-    gradcams: List[Optional[Dict[str, Any]]] = []
-    has_kernel = hasattr(pred_layer, "kernel") and hasattr(pred_layer, "bias")
-
-    for i in range(n):
-        target_cls = int(target_classes[i])
-        feat_tensor = tf.convert_to_tensor(conv_features[i : i + 1], dtype=tf.float32)
-        with tf.GradientTape() as tape:
-            tape.watch(feat_tensor)
-            x = gap_layer(feat_tensor)
-            x = dense_layer(x)
-            logits = (tf.matmul(x, pred_layer.kernel) + pred_layer.bias) if has_kernel else pred_layer(x)
-            class_score = logits[0, target_cls]
-
-        grads = tape.gradient(class_score, feat_tensor)
-        if grads is None:
-            gradcams.append(None)
-            continue
-
-        pooled_grads = tf.reduce_mean(grads, axis=(0, 1, 2))
-        cam = tf.reduce_sum(feat_tensor[0] * pooled_grads, axis=-1).numpy()
-        cam = np.maximum(cam, 0.0)
-        max_val = float(np.max(cam))
-        cam_norm = (cam / max_val) if max_val > 1e-8 else np.zeros_like(cam)
-
-        focus_region = _describe_focus_region(cam_norm)
-
-        cam_u8 = np.clip(cam_norm * 255.0, 0, 255).astype(np.uint8)
-        with Image.fromarray(cam_u8, mode="L") as cam_pil:
-            cam_224 = np.asarray(cam_pil.resize((224, 224), Image.Resampling.BICUBIC), dtype=np.uint8)
-
-        high_activation_pct = round(float(np.mean(cam_224 >= 128)) * 100.0, 1)
-        rgba_heat = _GRADCAM_LUT_RGBA[cam_224]
-
-        # Encode RGBA heatmap PNG (supports real-time opacity slider in frontend)
-        with Image.fromarray(rgba_heat, mode="RGBA") as heat_pil:
-            png_buf = io.BytesIO()
-            heat_pil.save(png_buf, format="PNG")
-            heatmap_url = "data:image/png;base64," + base64.b64encode(png_buf.getvalue()).decode("ascii")
-
-            # Also produce pre-composited JPEG overlay (55% alpha blend)
-            base_rgb = np.clip(batch_arr[i], 0, 255).astype(np.uint8)
-            with Image.fromarray(base_rgb, mode="RGB").convert("RGBA") as base_rgba:
-                overlay_rgba = rgba_heat.copy()
-                overlay_rgba[:, :, 3] = (overlay_rgba[:, :, 3].astype(np.float32) * 0.65).astype(np.uint8)
-                with Image.fromarray(overlay_rgba, mode="RGBA") as ov_pil:
-                    blended = Image.alpha_composite(base_rgba, ov_pil).convert("RGB")
-                    jpg_buf = io.BytesIO()
-                    blended.save(jpg_buf, format="JPEG", quality=88)
-                    overlay_url = "data:image/jpeg;base64," + base64.b64encode(jpg_buf.getvalue()).decode("ascii")
-
-        gradcams.append(
-            {
-                "heatmap_url": heatmap_url,
-                "overlay_url": overlay_url,
-                "focus_region": focus_region,
-                "high_activation_pct": high_activation_pct,
-                "target_class": target_cls,
-                "target_label": CLASS_INFO[target_cls]["label"],
-            }
-        )
-
-    return gradcams
-
-
-def _forward_in_chunks(model: Any, arr: np.ndarray, batch_size: int = 32) -> np.ndarray:
-    """Run forward pass in chunks to keep memory usage bounded."""
+def _forward_in_chunks(model: Any, arr: np.ndarray, batch_size: int = 64) -> np.ndarray:
+    """Run forward pass on (N, 16) standardized features in chunks."""
     n = len(arr)
     if n <= batch_size:
         return np.asarray(model(arr, training=False), dtype=np.float64)
@@ -409,29 +363,131 @@ def _forward_in_chunks(model: Any, arr: np.ndarray, batch_size: int = 32) -> np.
 
 def run_batch_inference(
     batch_arr: np.ndarray,
-    batch_size: int = 32,
-    use_tta: bool = True,
-) -> Tuple[np.ndarray, float]:
-    """Run vectorized MobileNetV2 inference (with optional 4-view TTA) on (N, 224, 224, 3) float32 [0..255]."""
+    batch_size: int = 64,
+) -> Tuple[np.ndarray, float, np.ndarray, np.ndarray]:
+    """
+    Extract 16 features (RGB, HSV, GLCM), apply StandardScaler fit on training data,
+    and run pure BPNN forward pass on (N, 16) -> (N, 5).
+    """
     model = ensure_model_loaded()
     t0 = time.perf_counter()
 
-    if use_tta:
-        views = (
-            batch_arr,
-            batch_arr[:, :, ::-1, :],
-            batch_arr[:, ::-1, :, :],
-            batch_arr[:, ::-1, ::-1, :],
-        )
-        probs = sum(_forward_in_chunks(model, view, batch_size=batch_size) for view in views) / len(views)
-    else:
-        probs = _forward_in_chunks(model, batch_arr, batch_size=batch_size)
+    use_median = bool(_model_state["use_median"])
+    use_clahe = bool(_model_state["use_clahe"])
+    scaler_mean = _model_state["scaler_mean"]
+    scaler_std = _model_state["scaler_std"]
+
+    raw_feats = extract_features_batch(batch_arr, use_median=use_median, use_clahe=use_clahe, glcm_levels=32)
+    scaled_feats = transform_scaler(raw_feats, scaler_mean, scaler_std)
+    probs = _forward_in_chunks(model, scaled_feats, batch_size=batch_size)
 
     total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-
     row_sums = np.sum(probs, axis=1, keepdims=True)
     probs = np.divide(probs, row_sums, out=probs, where=row_sums > 0)
-    return probs, total_ms
+    return probs, total_ms, raw_feats, scaled_feats
+
+
+def compute_bpnn_explanation_batch(
+    batch_arr: np.ndarray,
+    raw_feats: np.ndarray,
+    scaled_feats: np.ndarray,
+    target_classes: List[int],
+) -> List[Optional[Dict[str, Any]]]:
+    """
+    Compute per-feature BPNN gradient*input contribution percentages and preprocessed/grayscale previews
+    for each image in the batch.
+    """
+    import tensorflow as tf
+
+    model = ensure_model_loaded()
+    use_median = bool(_model_state["use_median"])
+    use_clahe = bool(_model_state["use_clahe"])
+
+    # Locate hidden layers + final output layer to compute pre-softmax logit gradients when possible
+    hidden_layers = [lyr for lyr in model.layers if lyr.name.startswith("hidden_")]
+    try:
+        pred_layer = model.get_layer("output_predictions")
+        has_kernel = hasattr(pred_layer, "kernel") and hasattr(pred_layer, "bias")
+    except ValueError:
+        pred_layer = model.layers[-1]
+        has_kernel = False
+
+    explanations: List[Optional[Dict[str, Any]]] = []
+    n = len(batch_arr)
+
+    for i in range(n):
+        target_cls = int(target_classes[i])
+        x_tensor = tf.convert_to_tensor(scaled_feats[i : i + 1], dtype=tf.float32)
+
+        with tf.GradientTape() as tape:
+            tape.watch(x_tensor)
+            if hidden_layers and has_kernel:
+                h = x_tensor
+                for h_lyr in hidden_layers:
+                    h = h_lyr(h, training=False)
+                logits = tf.matmul(h, pred_layer.kernel) + pred_layer.bias
+                score = logits[0, target_cls]
+            else:
+                probs_out = model(x_tensor, training=False)
+                score = probs_out[0, target_cls]
+
+        grads = tape.gradient(score, x_tensor)
+        if grads is None:
+            imp_pct = np.full(len(FEATURE_NAMES), 100.0 / len(FEATURE_NAMES), dtype=np.float64)
+            signed_contrib = np.zeros(len(FEATURE_NAMES), dtype=np.float64)
+        else:
+            grad_np = grads.numpy()[0].astype(np.float64)
+            signed_contrib = grad_np * scaled_feats[i].astype(np.float64)
+            abs_contrib = np.abs(signed_contrib)
+            abs_sum = float(np.sum(abs_contrib))
+            if abs_sum > 1e-12:
+                imp_pct = (abs_contrib / abs_sum) * 100.0
+            else:
+                grad_abs = np.abs(grad_np)
+                g_sum = float(np.sum(grad_abs))
+                imp_pct = (grad_abs / g_sum) * 100.0 if g_sum > 1e-12 else np.full(len(FEATURE_NAMES), 100.0 / len(FEATURE_NAMES))
+
+        features_list = []
+        for f_idx, fname in enumerate(FEATURE_NAMES):
+            features_list.append(
+                {
+                    "name": fname,
+                    "label": FEATURE_LABELS[fname],
+                    "group": FEATURE_GROUPS[f_idx],
+                    "raw_value": round(float(raw_feats[i, f_idx]), 4),
+                    "z_score": round(float(scaled_feats[i, f_idx]), 3),
+                    "importance_pct": round(float(imp_pct[f_idx]), 1),
+                    "direction": "positif" if signed_contrib[f_idx] >= 0 else "negatif",
+                }
+            )
+
+        top_features = sorted(features_list, key=lambda x: x["importance_pct"], reverse=True)[:5]
+        previews = encode_preprocessed_previews(
+            batch_arr[i],
+            use_median=use_median,
+            use_clahe=use_clahe,
+            size=224,
+        )
+
+        top_names = ", ".join(f"{tf_item['label']} ({tf_item['importance_pct']}%)" for tf_item in top_features[:3])
+        summary_note = (
+            f"Pada prediksi Kelas {target_cls} ({CLASS_INFO[target_cls]['label']}), "
+            f"fitur paling berpengaruh meliputi {top_names}."
+        )
+
+        explanations.append(
+            {
+                "preprocessed_url": previews["preprocessed_url"],
+                "grayscale_url": previews["grayscale_url"],
+                "features": features_list,
+                "top_features": top_features,
+                "summary_note": summary_note,
+                "target_class": target_cls,
+                "target_label": CLASS_INFO[target_cls]["label"],
+            }
+        )
+
+    return explanations
 
 
 def build_prediction_item(
@@ -441,7 +497,7 @@ def build_prediction_item(
     true_class: Optional[int] = None,
     thumbnail_url: Optional[str] = None,
     rgb_stats: Optional[Dict[str, Any]] = None,
-    gradcam: Optional[Dict[str, Any]] = None,
+    bpnn_explanation: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     pred_idx = int(np.argmax(probs_row))
     pred_info = CLASS_INFO[pred_idx]
@@ -479,8 +535,8 @@ def build_prediction_item(
     if rgb_stats is not None:
         item["rgb_stats"] = rgb_stats
 
-    if gradcam is not None:
-        item["gradcam"] = gradcam
+    if bpnn_explanation is not None:
+        item["bpnn_explanation"] = bpnn_explanation
 
     if true_class is not None and 0 <= int(true_class) < len(CLASS_INFO):
         tc = int(true_class)
@@ -532,7 +588,7 @@ def run_npz_bytes_prediction(
     limit: int = 20,
     filename: str = "dataset.npz",
 ) -> Dict[str, Any]:
-    """Extract images (and optional labels) from an uploaded .npz dataset and run batch MobileNetV2 inference."""
+    """Extract images (and optional labels) from an uploaded .npz dataset and run BPNN batch inference."""
     split_key = split.strip().lower()
     if split_key not in {"train", "val", "test"}:
         raise HTTPException(status_code=400, detail="Parameter split harus 'train', 'val', atau 'test'.")
@@ -549,7 +605,6 @@ def run_npz_bytes_prediction(
     lbl_key = f"{split_key}_labels"
 
     if img_key not in available_keys:
-        # Fallback to first 4D array in custom .npz files
         fallback_img_keys = [k for k in available_keys if npz_data[k].ndim == 4]
         if not fallback_img_keys:
             raise HTTPException(
@@ -570,13 +625,13 @@ def run_npz_bytes_prediction(
     batch_list = [preprocess_image_array(images_raw[i]) for i in range(take_n)]
     batch_arr = np.stack(batch_list, axis=0)
 
-    probs, total_ms = run_batch_inference(batch_arr)
+    probs, total_ms, raw_feats, scaled_feats = run_batch_inference(batch_arr)
     avg_ms = round(total_ms / take_n, 2)
     pred_classes = np.argmax(probs, axis=1).tolist()
     try:
-        gradcams = compute_gradcam_batch(batch_arr, pred_classes, batch_size=32)
+        explanations = compute_bpnn_explanation_batch(batch_arr, raw_feats, scaled_feats, pred_classes)
     except Exception:
-        gradcams = [None] * take_n
+        explanations = [None] * take_n
 
     results: List[Dict[str, Any]] = []
     for i in range(take_n):
@@ -590,7 +645,7 @@ def run_npz_bytes_prediction(
                 true_class=true_cls,
                 thumbnail_url=thumb,
                 rgb_stats=compute_rgb_stats(batch_arr[i]),
-                gradcam=gradcams[i],
+                bpnn_explanation=explanations[i],
             )
         )
 
@@ -622,7 +677,6 @@ def compute_binary_roc(
     y_sorted = y_true_bin[order]
     score_sorted = y_score[order]
 
-    # Group tied scores so ROC steps match standard sklearn behavior
     distinct_mask = np.r_[np.diff(score_sorted) != 0, True]
     tps = np.cumsum(y_sorted)[distinct_mask].astype(np.float64)
     fps = np.cumsum(1 - y_sorted)[distinct_mask].astype(np.float64)
@@ -681,7 +735,6 @@ def compute_metrics(
     macro_f1 = float(np.mean(f1))
     weighted_f1 = float(np.sum(f1 * support) / total) if total else 0.0
 
-    # Quadratic Weighted Kappa (QWK)
     idx = np.arange(num_classes, dtype=np.float64)
     w = ((idx[:, None] - idx[None, :]) ** 2) / ((num_classes - 1) ** 2)
     hist_true = cm.sum(axis=1).astype(np.float64)
@@ -805,17 +858,21 @@ def evaluate_local_test_set() -> Dict[str, Any]:
     test_images = data["test_images"].astype(np.float32)
     test_labels = data["test_labels"].ravel().astype(np.int64)
 
-    probs, total_ms = run_batch_inference(test_images, batch_size=32, use_tta=True)
+    probs, total_ms, _, _ = run_batch_inference(test_images, batch_size=64)
     y_pred = np.argmax(probs, axis=1)
 
     metrics = compute_metrics(test_labels, y_pred, num_classes=len(CLASS_INFO), y_prob=probs)
-    metrics["tta_enabled"] = True
-    metrics["tta_views"] = 4
+    metrics["model_type"] = "BPNN"
+    metrics["best_model_name"] = _model_state["best_model_name"]
+    metrics["architecture"] = _model_state["architecture"]
+    metrics["uses_median"] = bool(_model_state["use_median"])
+    metrics["uses_clahe"] = bool(_model_state["use_clahe"])
     metrics["inference_ms"] = total_ms
     metrics["avg_ms_per_image"] = round(total_ms / len(test_labels), 2)
     metrics["classes"] = [{"id": c["id"], "label": c["label"], "badge_color": c["badge_color"]} for c in CLASS_INFO]
+    metrics["model_comparison"] = _model_state["comparison_results"]
 
-    # Build 10 stratified sample predictions (2 per true class 0..4) for Colab-style prediction grid
+    # Build 10 stratified sample predictions (2 per true class 0..4)
     sample_predictions = []
     for cid in range(len(CLASS_INFO)):
         cls_indices = np.where(test_labels == cid)[0][:2]
@@ -842,9 +899,9 @@ def evaluate_local_test_set() -> Dict[str, Any]:
 
 
 app = FastAPI(
-    title="RetinaScan AI — Dashboard Klasifikasi Diabetic Retinopathy (MobileNetV2)",
-    description="Dashboard & API inferensi tingkat keparahan Diabetic Retinopathy berbasis CNN MobileNetV2.",
-    version="2.0.0",
+    title="RetinaScan AI — Dashboard Klasifikasi Diabetic Retinopathy (BPNN 16 Fitur)",
+    description="Dashboard & API inferensi tingkat keparahan Diabetic Retinopathy berbasis BPNN (RGB, HSV, GLCM).",
+    version="3.0.0",
 )
 
 if STATIC_DIR.exists():
@@ -920,19 +977,19 @@ async def predict_single_image(file: UploadFile = File(...)) -> Dict[str, Any]:
     img_arr = preprocess_image_bytes(image_bytes)
     batch = np.expand_dims(img_arr, axis=0)
 
-    probs, total_ms = run_batch_inference(batch)
+    probs, total_ms, raw_feats, scaled_feats = run_batch_inference(batch)
     pred_classes = [int(np.argmax(probs[0]))]
     try:
-        gradcam = compute_gradcam_batch(batch, pred_classes, batch_size=1)[0]
+        explanation = compute_bpnn_explanation_batch(batch, raw_feats, scaled_feats, pred_classes)[0]
     except Exception:
-        gradcam = None
+        explanation = None
 
     return build_prediction_item(
         probs_row=probs[0],
         source_name=filename,
         inference_ms=total_ms,
         rgb_stats=compute_rgb_stats(img_arr),
-        gradcam=gradcam,
+        bpnn_explanation=explanation,
     )
 
 
@@ -955,13 +1012,13 @@ async def predict_batch_images(files: List[UploadFile] = File(...)) -> Dict[str,
         arrays.append(preprocess_image_bytes(image_bytes))
 
     batch = np.stack(arrays, axis=0)
-    probs, total_ms = run_batch_inference(batch, batch_size=32)
+    probs, total_ms, raw_feats, scaled_feats = run_batch_inference(batch, batch_size=64)
     avg_ms = round(total_ms / len(filenames), 2)
     pred_classes = np.argmax(probs, axis=1).tolist()
     try:
-        gradcams = compute_gradcam_batch(batch, pred_classes, batch_size=32)
+        explanations = compute_bpnn_explanation_batch(batch, raw_feats, scaled_feats, pred_classes)
     except Exception:
-        gradcams = [None] * len(filenames)
+        explanations = [None] * len(filenames)
 
     results = [
         build_prediction_item(
@@ -969,7 +1026,7 @@ async def predict_batch_images(files: List[UploadFile] = File(...)) -> Dict[str,
             source_name=filenames[i],
             inference_ms=avg_ms,
             rgb_stats=compute_rgb_stats(arrays[i]),
-            gradcam=gradcams[i],
+            bpnn_explanation=explanations[i],
         )
         for i in range(len(filenames))
     ]
