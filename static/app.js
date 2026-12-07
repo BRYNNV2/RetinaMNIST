@@ -186,7 +186,7 @@ function hideUploadError() {
 function renderHealth(data) {
   els.sidebarStatusDot.classList.remove("ready", "error");
   els.sidebarModelFile.textContent = data.model_filename || "bpnn_best_model.keras";
-  els.sidebarModelSpec.textContent = `${data.architecture || "16 -> 32 -> 16 -> 5"} • 16 Fitur`;
+  els.sidebarModelSpec.textContent = `${data.architecture || "6 -> 16 -> 5"} • 6 Fitur GLCM • 200×200`;
 
   if (data.model_loaded) {
     els.sidebarStatusDot.classList.add("ready");
@@ -418,7 +418,7 @@ function renderBpnnExplanation(rec) {
   els.bpnnProcImg.src = exp.preprocessed_url || rec.previewUrl || "";
   els.bpnnGrayImg.src = exp.grayscale_url || rec.previewUrl || "";
 
-  const topList = exp.top_features || [];
+  const topList = exp.top_features || exp.features || [];
   const maxImp = Math.max(...topList.map((f) => Number(f.importance_pct) || 0), 1);
   els.bpnnTopFeatures.innerHTML = "";
   topList.forEach((f) => {
@@ -428,7 +428,7 @@ function renderBpnnExplanation(rec) {
     meta.className = "bpnn-top-meta";
     const nameEl = document.createElement("span");
     nameEl.className = "bpnn-top-name";
-    nameEl.textContent = `[${f.group}] ${f.label}`;
+    nameEl.textContent = f.label;
     const valEl = document.createElement("span");
     valEl.className = "bpnn-top-val";
     valEl.textContent = `Nilai: ${Number(f.raw_value).toFixed(4)} • Pengaruh: ${f.importance_pct}%`;
@@ -446,32 +446,20 @@ function renderBpnnExplanation(rec) {
     els.bpnnTopFeatures.appendChild(row);
   });
 
-  const groups = [
-    { key: "RGB", title: "Warna RGB (6 Fitur)" },
-    { key: "HSV", title: "Warna HSV (6 Fitur)" },
-    { key: "GLCM", title: "Tekstur GLCM (4 Fitur)" },
-  ];
   els.bpnnFeatureGrid.innerHTML = "";
-  groups.forEach((grp) => {
+  exp.features.forEach((f) => {
     const card = document.createElement("div");
     card.className = "bpnn-group-card";
     const heading = document.createElement("h6");
     heading.className = "bpnn-group-title";
-    heading.textContent = grp.title;
-    card.appendChild(heading);
-
-    exp.features
-      .filter((f) => f.group === grp.key)
-      .forEach((f) => {
-        const fRow = document.createElement("div");
-        fRow.className = "bpnn-feature-row";
-        const lbl = document.createElement("span");
-        lbl.textContent = f.label;
-        const val = document.createElement("strong");
-        val.textContent = Number(f.raw_value).toFixed(4);
-        fRow.append(lbl, val);
-        card.appendChild(fRow);
-      });
+    heading.textContent = f.label;
+    const valEl = document.createElement("div");
+    valEl.className = "bpnn-glcm-val";
+    valEl.textContent = Number(f.raw_value).toFixed(4);
+    const zEl = document.createElement("small");
+    zEl.className = "bpnn-glcm-z";
+    zEl.textContent = `Z-score: ${Number(f.z_score).toFixed(2)} • ${f.importance_pct}%`;
+    card.append(heading, valEl, zEl);
     els.bpnnFeatureGrid.appendChild(card);
   });
 
@@ -1392,7 +1380,7 @@ function renderEvalSampleGrid(samples) {
 async function runLocalTestEvaluation() {
   els.runEvalBtn.disabled = true;
   els.runEvalSpinner.hidden = false;
-  els.runEvalText.textContent = "Mengevaluasi 400 citra...";
+  els.runEvalText.textContent = "Mengevaluasi 320 citra...";
   els.evalErrorBox.hidden = true;
 
   try {

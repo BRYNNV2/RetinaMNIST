@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RetinaScan AI — Dashboard Klasifikasi Diabetic Retinopathy</title>
   <link rel="icon" type="image/jpeg" href="/static/logo.jpeg" />
-  <link rel="stylesheet" href="/static/styles.css?v=16" />
+  <link rel="stylesheet" href="/static/styles.css?v=17" />
 </head>
 <body>
   <div class="dashboard-shell">
@@ -62,7 +62,7 @@
           </div>
           <strong id="sidebarModelStatus">Memeriksa...</strong>
           <small id="sidebarModelFile">bpnn_best_model.keras</small>
-          <small id="sidebarModelSpec" class="model-spec">16 Fitur • BPNN • 5 Kelas</small>
+          <small id="sidebarModelSpec" class="model-spec">6 Fitur GLCM • 200×200 • 5 Kelas</small>
           <button id="sidebarReloadBtn" type="button" class="btn-sidebar">
             Muat Ulang Model
           </button>
@@ -81,7 +81,7 @@
           </button>
           <div>
             <h1 id="topbarTitle">Dashboard Klasifikasi Diabetic Retinopathy</h1>
-            <p class="topbar-subtitle">BPNN (Backpropagation Neural Network) • 16 Fitur RGB, HSV &amp; GLCM (RetinaMNIST)</p>
+            <p class="topbar-subtitle">BPNN (Backpropagation Neural Network) • 6 Fitur GLCM • 200×200×3 (RetinaMNIST)</p>
           </div>
         </div>
       </header>
@@ -278,7 +278,7 @@
                 <h3>Menunggu Input Foto / Dataset</h3>
                 <p>
                   Unggah 1 atau beberapa foto retina maupun file <code>.npz</code> di sebelah kiri.
-                  Hasil prediksi BPNN (16 fitur RGB, HSV, GLCM), probabilitas 5 kelas, dan ringkasan dashboard akan tampil otomatis di sini.
+                  Hasil prediksi BPNN (6 fitur GLCM dari citra 200×200×3), probabilitas 5 kelas, dan ringkasan dashboard akan tampil otomatis di sini.
                 </p>
               </div>
 
@@ -309,8 +309,8 @@
                 <div class="prob-section bpnn-explain-section" id="inspectorBpnnSection" hidden>
                   <div class="bpnn-explain-header">
                     <div>
-                      <h4>Analisis 16 Fitur Ekstraksi &amp; Kontribusi BPNN</h4>
-                      <span class="gradcam-sub">Menampilkan citra hasil preprocessing, 5 fitur paling berpengaruh, serta nilai lengkap fitur RGB, HSV &amp; GLCM</span>
+                      <h4>Analisis 6 Fitur GLCM &amp; Kontribusi BPNN</h4>
+                      <span class="gradcam-sub">Menampilkan hasil preprocessing (Crop → Gaussian Blur 3×3 → CLAHE → 200×200) dan pengaruh 6 fitur tekstur GLCM</span>
                     </div>
                   </div>
 
@@ -320,23 +320,23 @@
                       <figcaption>Citra Fundus Asli</figcaption>
                     </figure>
                     <figure class="gradcam-frame">
-                      <img id="bpnnProcImg" alt="Hasil preprocessing Median dan CLAHE" />
-                      <figcaption>Citra Hasil Preprocessing</figcaption>
+                      <img id="bpnnProcImg" alt="Hasil preprocessing Crop, Gaussian Blur, CLAHE 200x200" />
+                      <figcaption>Preprocessing (200×200×3)</figcaption>
                     </figure>
                     <figure class="gradcam-frame">
-                      <img id="bpnnGrayImg" alt="Citra grayscale untuk ekstraksi GLCM" />
-                      <figcaption>Grayscale (Input GLCM)</figcaption>
+                      <img id="bpnnGrayImg" alt="Citra grayscale 200x200 untuk ekstraksi GLCM" />
+                      <figcaption>Grayscale 200×200 (Input GLCM)</figcaption>
                     </figure>
                   </div>
 
                   <div class="bpnn-top-wrap">
-                    <h5 class="bpnn-sub-title">Top 5 Fitur Paling Berpengaruh pada Keputusan BPNN</h5>
+                    <h5 class="bpnn-sub-title">Kontribusi 6 Fitur GLCM pada Keputusan BPNN</h5>
                     <div id="bpnnTopFeatures" class="bpnn-top-bars"></div>
                   </div>
 
                   <div class="bpnn-all-wrap">
-                    <h5 class="bpnn-sub-title">Nilai 16 Fitur Ekstraksi (RGB: 6 • HSV: 6 • GLCM: 4)</h5>
-                    <div id="bpnnFeatureGrid" class="bpnn-feature-groups"></div>
+                    <h5 class="bpnn-sub-title">Nilai Aktual 6 Fitur Tekstur GLCM</h5>
+                    <div id="bpnnFeatureGrid" class="bpnn-feature-groups bpnn-glcm-grid"></div>
                   </div>
 
                   <p id="bpnnExplainNote" class="gradcam-note"></p>
@@ -359,7 +359,7 @@
                 </div>
 
                 <div class="disclaimer">
-                  <strong>Catatan Akademis:</strong> Hasil ini dihasilkan oleh model riset BPNN 16 Fitur (RGB, HSV, GLCM) pada dataset RetinaMNIST dan bukan pengganti diagnosis resmi dokter spesialis mata.
+                  <strong>Catatan Akademis:</strong> Hasil ini dihasilkan oleh model riset BPNN 6 Fitur GLCM (200×200×3) pada dataset RetinaMNIST dan bukan pengganti diagnosis resmi dokter spesialis mata.
                 </div>
               </div>
             </div>
@@ -471,9 +471,9 @@
               </div>
               <div id="datasetSplitTabs" class="dataset-split-tabs" role="tablist" aria-label="Pilih Split Dataset">
                 <button type="button" class="split-tab-btn active" data-split="all">Semua (1.600)</button>
-                <button type="button" class="split-tab-btn" data-split="train">Train (1.080)</button>
-                <button type="button" class="split-tab-btn" data-split="val">Val (120)</button>
-                <button type="button" class="split-tab-btn" data-split="test">Test (400)</button>
+                <button type="button" class="split-tab-btn" data-split="train">Train 70% (1.120)</button>
+                <button type="button" class="split-tab-btn" data-split="val">Val 10% (160)</button>
+                <button type="button" class="split-tab-btn" data-split="test">Test 20% (320)</button>
               </div>
             </div>
 
@@ -509,8 +509,8 @@
           <div id="bpnnComparisonCard" class="card eval-suite-card">
             <div class="card-header">
               <div>
-                <h2>Perbandingan 3 Konfigurasi BPNN (Model 1 vs Model 2 vs Model 3)</h2>
-                <p class="card-subtitle">Pemilihan model terbaik memprioritaskan <strong>Macro F1</strong> pada Validation Set, diikuti evaluasi akhir di 400 citra Test Set.</p>
+                <h2>Perbandingan 3 Konfigurasi BPNN (Model 1 vs Model 2 vs Model 3 • 100 Epoch)</h2>
+                <p class="card-subtitle">Pemilihan model terbaik memprioritaskan <strong>Macro F1</strong> pada Validation Set (160 citra), diikuti evaluasi akhir di 320 citra Test Set (split 70:10:20).</p>
               </div>
             </div>
             <div id="bpnnComparisonWrap" class="table-scroll">
@@ -521,7 +521,7 @@
           <div class="card eval-suite-card">
             <div class="card-header">
               <div>
-                <h2>Evaluasi Model Terbaik pada Test Set (400 Citra)</h2>
+                <h2>Evaluasi Model Terbaik pada Test Set (320 Citra • 20%)</h2>
                 <p class="card-subtitle">Metrik benchmark MedMNIST+, Kurva ROC Multi-Kelas, Dual Confusion Matrix, dan Galeri Prediksi.</p>
               </div>
               <button id="runEvalBtn" type="button" class="btn-primary btn-sm">
@@ -533,7 +533,7 @@
             <div id="evalErrorBox" class="inline-error" hidden></div>
 
             <div id="evalEmpty" class="table-empty">
-              Klik tombol <strong>Jalankan Evaluasi Test Set</strong> untuk menampilkan evaluasi lengkap model <code>bpnn_best_model.keras</code> terhadap 400 citra uji RetinaMNIST.
+              Klik tombol <strong>Jalankan Evaluasi Test Set</strong> untuk menampilkan evaluasi lengkap model <code>bpnn_best_model.keras</code> terhadap 320 citra uji RetinaMNIST (split 70:10:20).
             </div>
 
             <div id="evalResultsBox" hidden>
@@ -644,6 +644,6 @@
   </div>
 
   <div id="chartTooltip" class="chart-tooltip" hidden></div>
-  <script src="/static/app.js?v=16"></script>
+  <script src="/static/app.js?v=17"></script>
 </body>
 </html>

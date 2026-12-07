@@ -13,11 +13,14 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 
 from bpnn_features import (
+    FEATURE_DESCRIPTIONS,
     FEATURE_GROUPS,
     FEATURE_LABELS,
     FEATURE_NAMES,
+    IMAGE_SIZE,
     encode_preprocessed_previews,
     extract_features_batch,
+    stratified_split_70_10_20,
     transform_scaler,
 )
 
@@ -122,10 +125,8 @@ _model_state: Dict[str, Any] = {
     "artifacts": None,
     "scaler_mean": None,
     "scaler_std": None,
-    "use_median": True,
-    "use_clahe": True,
     "best_model_name": "Model BPNN",
-    "architecture": "16 -> 32 -> 16 -> 5",
+    "architecture": "6 -> 16 -> 5",
     "comparison_results": [],
     "load_error": None,
 }
@@ -134,7 +135,7 @@ _local_eval_cache: Optional[Dict[str, Any]] = None
 
 
 def try_load_model() -> Dict[str, Any]:
-    """Load the trained Keras BPNN model and its StandardScaler/preprocessing artifacts."""
+    """Load the trained Keras BPNN model (6 GLCM features) and StandardScaler artifacts."""
     global _local_eval_cache
     try:
         import tensorflow as tf  # noqa: F401
@@ -165,7 +166,7 @@ def try_load_model() -> Dict[str, Any]:
         _model_state["loaded"] = False
         _model_state["load_error"] = (
             f"File artefak '{BPNN_ARTIFACTS_PATH.name}' (parameter StandardScaler & hasil eksperimen BPNN) "
-            f"belum ditemukan di '{BPNN_ARTIFACTS_PATH.parent}'. Jalankan 'train_bpnn_experiments.py' terlebih dahulu."
+            f"belum ditemukan di '{BPNN_ARTIFACTS_PATH.parent}'."
         )
         return get_health_payload()
 
@@ -176,11 +177,9 @@ def try_load_model() -> Dict[str, Any]:
         scaler_mean = np.asarray(artifacts["scaler_mean"], dtype=np.float32)
         scaler_std = np.asarray(artifacts["scaler_std"], dtype=np.float32)
         if scaler_mean.shape != (len(FEATURE_NAMES),) or scaler_std.shape != (len(FEATURE_NAMES),):
-            raise ValueError("Dimensi scaler_mean/scaler_std tidak sesuai dengan 16 fitur BPNN.")
-
-        prep = artifacts.get("preprocessing", {})
-        use_median = bool(prep.get("use_median", True))
-        use_clahe = bool(prep.get("use_clahe", True))
+            raise ValueError(
+                f"Dimensi scaler ({scaler_mean.shape}) tidak sesuai dengan {len(FEATURE_NAMES)} fitur GLCM."
+            )
 
         loaded_model = keras.models.load_model(str(MODEL_PATH), compile=False)
 
@@ -189,10 +188,8 @@ def try_load_model() -> Dict[str, Any]:
         _model_state["artifacts"] = artifacts
         _model_state["scaler_mean"] = scaler_mean
         _model_state["scaler_std"] = scaler_std
-        _model_state["use_median"] = use_median
-        _model_state["use_clahe"] = use_clahe
         _model_state["best_model_name"] = str(artifacts.get("best_model_name", "BPNN Terbaik"))
-        _model_state["architecture"] = str(artifacts.get("architecture", "16 -> ... -> 5"))
+        _model_state["architecture"] = str(artifacts.get("architecture", "6 -> ... -> 5"))
         _model_state["comparison_results"] = artifacts.get("comparison_results", [])
         _model_state["load_error"] = None
         _local_eval_cache = None
@@ -209,21 +206,15 @@ def get_health_payload() -> Dict[str, Any]:
     artifacts_exists = BPNN_ARTIFACTS_PATH.exists()
     loaded = bool(_model_state["loaded"])
     tf_ok = bool(_model_state["tensorflow_available"])
-    use_median = bool(_model_state["use_median"])
-    use_clahe = bool(_model_state["use_clahe"])
-
-    prep_parts = ["Grayscale (GLCM)", "Normalisasi [0,1]"]
-    if use_median:
-        prep_parts.append("Median Filter 3x3")
-    if use_clahe:
-        prep_parts.append("CLAHE (LAB)")
-    prep_parts.append("StandardScaler (16 Fitur)")
-    prep_summary = " • ".join(prep_parts)
+    prep_summary = (
+        f"Crop Retina • Gaussian Blur 3x3 • CLAHE • Resize {IMAGE_SIZE}x{IMAGE_SIZE}x3 • "
+        f"GLCM ({len(FEATURE_NAMES)} Fitur) • StandardScaler"
+    )
 
     if loaded:
         message = (
             f"Model BPNN '{_model_state['best_model_name']}' ({_model_state['architecture']}) "
-            "aktif dan siap melakukan klasifikasi 16 fitur."
+            f"aktif dan siap melakukan klasifikasi {len(FEATURE_NAMES)} fitur GLCM."
         )
     elif _model_state["load_error"]:
         message = _model_state["load_error"]
@@ -247,8 +238,8 @@ def get_health_payload() -> Dict[str, Any]:
         "best_model_name": _model_state["best_model_name"],
         "architecture": _model_state["architecture"],
         "num_features": len(FEATURE_NAMES),
-        "uses_median": use_median,
-        "uses_clahe": use_clahe,
+        "image_size": IMAGE_SIZE,
+        "split_ratio": "70:10:20",
         "preprocessing_summary": prep_summary,
         "comparison_results": _model_state["comparison_results"],
         "load_error": _model_state["load_error"],
@@ -276,7 +267,7 @@ def ensure_model_loaded() -> Any:
 
 
 def preprocess_image_bytes(image_bytes: bytes) -> np.ndarray:
-    """Decode image bytes, convert to RGB, resize to 224x224, and return float32 [0, 255] array."""
+    """Decode image bytes, convert to RGB (224x224 baseline before retina crop->200x200), float32 [0..255]."""
     try:
         with Image.open(io.BytesIO(image_bytes)) as img:
             rgb_img = img.convert("RGB").resize((224, 224), Image.Resampling.BILINEAR)
@@ -338,7 +329,7 @@ def compute_rgb_stats(img_arr: np.ndarray, bins: int = 32) -> Dict[str, Any]:
 
 
 def array_to_jpeg_data_uri(arr_float32: np.ndarray, size: int = 160) -> str:
-    """Encode a (224, 224, 3) float32 [0..255] image into a compact JPEG data URI."""
+    """Encode an RGB float32 [0..255] image into a compact JPEG data URI."""
     uint8_img = np.clip(arr_float32, 0, 255).astype(np.uint8)
     with Image.fromarray(uint8_img) as pil_img:
         if size and pil_img.size != (size, size):
@@ -350,7 +341,7 @@ def array_to_jpeg_data_uri(arr_float32: np.ndarray, size: int = 160) -> str:
 
 
 def _forward_in_chunks(model: Any, arr: np.ndarray, batch_size: int = 64) -> np.ndarray:
-    """Run forward pass on (N, 16) standardized features in chunks."""
+    """Run forward pass on (N, 6) standardized GLCM features in chunks."""
     n = len(arr)
     if n <= batch_size:
         return np.asarray(model(arr, training=False), dtype=np.float64)
@@ -366,18 +357,21 @@ def run_batch_inference(
     batch_size: int = 64,
 ) -> Tuple[np.ndarray, float, np.ndarray, np.ndarray]:
     """
-    Extract 16 features (RGB, HSV, GLCM), apply StandardScaler fit on training data,
-    and run pure BPNN forward pass on (N, 16) -> (N, 5).
+    Run Crop -> Gaussian Blur 3x3 -> CLAHE -> Resize 200x200x3 -> 6 GLCM features ->
+    StandardScaler -> pure BPNN forward pass (N, 6) -> (N, 5).
     """
     model = ensure_model_loaded()
     t0 = time.perf_counter()
 
-    use_median = bool(_model_state["use_median"])
-    use_clahe = bool(_model_state["use_clahe"])
     scaler_mean = _model_state["scaler_mean"]
     scaler_std = _model_state["scaler_std"]
 
-    raw_feats = extract_features_batch(batch_arr, use_median=use_median, use_clahe=use_clahe, glcm_levels=32)
+    raw_feats = extract_features_batch(
+        batch_arr,
+        target_size=IMAGE_SIZE,
+        glcm_levels=32,
+        already_preprocessed=False,
+    )
     scaled_feats = transform_scaler(raw_feats, scaler_mean, scaler_std)
     probs = _forward_in_chunks(model, scaled_feats, batch_size=batch_size)
 
@@ -394,16 +388,12 @@ def compute_bpnn_explanation_batch(
     target_classes: List[int],
 ) -> List[Optional[Dict[str, Any]]]:
     """
-    Compute per-feature BPNN gradient*input contribution percentages and preprocessed/grayscale previews
-    for each image in the batch.
+    Compute per-feature BPNN gradient*input contribution percentages across 6 GLCM features
+    and generate 200x200 preprocessed & grayscale preview images.
     """
     import tensorflow as tf
 
     model = ensure_model_loaded()
-    use_median = bool(_model_state["use_median"])
-    use_clahe = bool(_model_state["use_clahe"])
-
-    # Locate hidden layers + final output layer to compute pre-softmax logit gradients when possible
     hidden_layers = [lyr for lyr in model.layers if lyr.name.startswith("hidden_")]
     try:
         pred_layer = model.get_layer("output_predictions")
@@ -453,6 +443,7 @@ def compute_bpnn_explanation_batch(
                 {
                     "name": fname,
                     "label": FEATURE_LABELS[fname],
+                    "description": FEATURE_DESCRIPTIONS[fname],
                     "group": FEATURE_GROUPS[f_idx],
                     "raw_value": round(float(raw_feats[i, f_idx]), 4),
                     "z_score": round(float(scaled_feats[i, f_idx]), 3),
@@ -461,24 +452,21 @@ def compute_bpnn_explanation_batch(
                 }
             )
 
-        top_features = sorted(features_list, key=lambda x: x["importance_pct"], reverse=True)[:5]
-        previews = encode_preprocessed_previews(
-            batch_arr[i],
-            use_median=use_median,
-            use_clahe=use_clahe,
-            size=224,
-        )
+        top_features = sorted(features_list, key=lambda x: x["importance_pct"], reverse=True)
+        previews = encode_preprocessed_previews(batch_arr[i], size=IMAGE_SIZE)
 
         top_names = ", ".join(f"{tf_item['label']} ({tf_item['importance_pct']}%)" for tf_item in top_features[:3])
         summary_note = (
             f"Pada prediksi Kelas {target_cls} ({CLASS_INFO[target_cls]['label']}), "
-            f"fitur paling berpengaruh meliputi {top_names}."
+            f"fitur tekstur GLCM paling berpengaruh meliputi {top_names}."
         )
 
         explanations.append(
             {
                 "preprocessed_url": previews["preprocessed_url"],
                 "grayscale_url": previews["grayscale_url"],
+                "cropped_shape": previews["cropped_shape"],
+                "processed_size": [IMAGE_SIZE, IMAGE_SIZE, 3],
                 "features": features_list,
                 "top_features": top_features,
                 "summary_note": summary_note,
@@ -793,6 +781,18 @@ def compute_metrics(
     return result
 
 
+def _load_stratified_local_dataset() -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Load all 1,600 images & labels from retinamnist_224.npz with deterministic 70:10:20 split."""
+    data = np.load(LOCAL_NPZ_PATH)
+    all_images = np.concatenate([data["train_images"], data["val_images"], data["test_images"]], axis=0)
+    all_labels = np.concatenate(
+        [data["train_labels"].ravel(), data["val_labels"].ravel(), data["test_labels"].ravel()],
+        axis=0,
+    ).astype(np.int64)
+    train_idx, val_idx, test_idx = stratified_split_70_10_20(all_labels, seed=42)
+    return all_images, all_labels, train_idx, val_idx, test_idx
+
+
 def compute_dataset_overview() -> Dict[str, Any]:
     global _dataset_overview_cache
     if _dataset_overview_cache is not None:
@@ -805,37 +805,33 @@ def compute_dataset_overview() -> Dict[str, Any]:
             "message": f"File lokal '{LOCAL_NPZ_PATH.name}' tidak ditemukan.",
         }
 
-    data = np.load(LOCAL_NPZ_PATH)
+    all_images, all_labels, train_idx, val_idx, test_idx = _load_stratified_local_dataset()
     splits_summary = {}
-    total_samples = 0
-    for split_name, key in [("train", "train_labels"), ("val", "val_labels"), ("test", "test_labels")]:
-        if key in data.files:
-            lbls = data[key].ravel().astype(np.int64)
-            counts = [int(np.sum(lbls == cid)) for cid in range(len(CLASS_INFO))]
-            splits_summary[split_name] = {
-                "count": int(len(lbls)),
-                "class_counts": counts,
-            }
-            total_samples += int(len(lbls))
-
-    rgb_summary = None
-    if "train_images" in data.files:
-        tr_imgs = data["train_images"]
-        mean_255 = [round(float(x), 2) for x in tr_imgs.mean(axis=(0, 1, 2))]
-        std_255 = [round(float(x), 2) for x in tr_imgs.std(axis=(0, 1, 2))]
-        rgb_summary = {
-            "mean_255": mean_255,
-            "std_255": std_255,
-            "mean_norm": [round(x / 255.0, 4) for x in mean_255],
-            "std_norm": [round(x / 255.0, 4) for x in std_255],
+    for split_name, indices in [("train", train_idx), ("val", val_idx), ("test", test_idx)]:
+        lbls = all_labels[indices]
+        counts = [int(np.sum(lbls == cid)) for cid in range(len(CLASS_INFO))]
+        splits_summary[split_name] = {
+            "count": int(len(lbls)),
+            "class_counts": counts,
         }
+
+    tr_imgs = all_images[train_idx]
+    mean_255 = [round(float(x), 2) for x in tr_imgs.mean(axis=(0, 1, 2))]
+    std_255 = [round(float(x), 2) for x in tr_imgs.std(axis=(0, 1, 2))]
+    rgb_summary = {
+        "mean_255": mean_255,
+        "std_255": std_255,
+        "mean_norm": [round(x / 255.0, 4) for x in mean_255],
+        "std_norm": [round(x / 255.0, 4) for x in std_255],
+    }
 
     _dataset_overview_cache = {
         "available": True,
         "filename": LOCAL_NPZ_PATH.name,
         "size_mb": round(LOCAL_NPZ_PATH.stat().st_size / (1024 ** 2), 2),
-        "total_samples": total_samples,
-        "image_shape": [224, 224, 3],
+        "total_samples": int(len(all_labels)),
+        "split_ratio": "70:10:20",
+        "image_shape": [IMAGE_SIZE, IMAGE_SIZE, 3],
         "classes": [{"id": c["id"], "label": c["label"], "badge_color": c["badge_color"]} for c in CLASS_INFO],
         "splits": splits_summary,
         "rgb_stats": rgb_summary,
@@ -854,9 +850,9 @@ def evaluate_local_test_set() -> Dict[str, Any]:
             detail=f"Dataset lokal '{LOCAL_NPZ_PATH.name}' tidak ditemukan untuk evaluasi test set.",
         )
 
-    data = np.load(LOCAL_NPZ_PATH)
-    test_images = data["test_images"].astype(np.float32)
-    test_labels = data["test_labels"].ravel().astype(np.int64)
+    all_images, all_labels, _, _, test_idx = _load_stratified_local_dataset()
+    test_images = all_images[test_idx].astype(np.float32)
+    test_labels = all_labels[test_idx]
 
     probs, total_ms, _, _ = run_batch_inference(test_images, batch_size=64)
     y_pred = np.argmax(probs, axis=1)
@@ -865,8 +861,9 @@ def evaluate_local_test_set() -> Dict[str, Any]:
     metrics["model_type"] = "BPNN"
     metrics["best_model_name"] = _model_state["best_model_name"]
     metrics["architecture"] = _model_state["architecture"]
-    metrics["uses_median"] = bool(_model_state["use_median"])
-    metrics["uses_clahe"] = bool(_model_state["use_clahe"])
+    metrics["num_features"] = len(FEATURE_NAMES)
+    metrics["image_size"] = IMAGE_SIZE
+    metrics["split_ratio"] = "70:10:20"
     metrics["inference_ms"] = total_ms
     metrics["avg_ms_per_image"] = round(total_ms / len(test_labels), 2)
     metrics["classes"] = [{"id": c["id"], "label": c["label"], "badge_color": c["badge_color"]} for c in CLASS_INFO]
@@ -899,9 +896,9 @@ def evaluate_local_test_set() -> Dict[str, Any]:
 
 
 app = FastAPI(
-    title="RetinaScan AI — Dashboard Klasifikasi Diabetic Retinopathy (BPNN 16 Fitur)",
-    description="Dashboard & API inferensi tingkat keparahan Diabetic Retinopathy berbasis BPNN (RGB, HSV, GLCM).",
-    version="3.0.0",
+    title="RetinaScan AI — Dashboard Klasifikasi Diabetic Retinopathy (BPNN 6 Fitur GLCM)",
+    description="Dashboard & API inferensi tingkat keparahan Diabetic Retinopathy berbasis BPNN dan 6 fitur GLCM.",
+    version="3.1.0",
 )
 
 if STATIC_DIR.exists():

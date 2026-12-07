@@ -1006,6 +1006,20 @@ button {
   gap: 10px;
 }
 
+.bpnn-glcm-val {
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.bpnn-glcm-z {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.72rem;
+  color: var(--text-light);
+}
+
 .bpnn-group-card {
   background: #ffffff;
   border: 1px solid var(--border);

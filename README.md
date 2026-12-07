@@ -1,35 +1,48 @@
-# RetinaScan AI — Klasifikasi Diabetic Retinopathy Menggunakan BPNN (16 Fitur)
+# RetinaScan AI — Klasifikasi Diabetic Retinopathy Menggunakan BPNN & 6 Fitur GLCM
 
 Aplikasi **Dashboard Web Analitik Medis** berbasis **FastAPI + HTML/CSS/JS** dan **BPNN (*Backpropagation Neural Network*) Murni** untuk mengklasifikasikan tingkat keparahan **Diabetic Retinopathy (kelas `0`–`4`)** pada dataset **RetinaMNIST (`retinamnist_224.npz`)**.
 
-## Rancangan Fitur Ekstraksi (16 Fitur Manual)
-Karena menggunakan **BPNN murni tanpa layer CNN**, setiap citra fundus (`224×224×3`) diproses melalui preprocessing (**CLAHE (LAB)** & konversi **Grayscale** untuk GLCM) lalu diekstrak menjadi **16 fitur numerik** sebelum distandardisasi dengan `StandardScaler` (*fit* hanya pada data training):
-- **Warna RGB (6 fitur)**: `Mean R, G, B` dan `Variance R, G, B`
-- **Warna HSV (6 fitur)**: `Mean H, S, V` dan `Variance H, S, V`
-- **Tekstur GLCM (4 fitur)**: `Contrast`, `Correlation`, `Energy`, `Homogeneity` (rata-rata 4 sudut `0°, 45°, 90°, 135°`, jarak `d=1`, 32 level kuantisasi)
+## Alur Preprocessing & Ekstraksi Fitur (Revisi Final)
 
-## Hasil Perbandingan 3 Konfigurasi BPNN
+### A. Preprocessing Citra
+1. **Image Cropping**: Memotong latar belakang hitam di sekeliling retina agar fokus pada area diskus retina.
+2. **Image Denoising**: *Gaussian Blur* `3×3` untuk meredam *noise* tanpa menghilangkan detail pembuluh darah.
+3. **Histogram Equalization**: *CLAHE* pada kanal luminansi L-LAB untuk meningkatkan kontras pembuluh darah dan lesi.
+4. **Image Resizing**: Menyeragamkan ukuran seluruh citra menjadi **`200 × 200 × 3`**.
+5. **Data Augmentation (Khusus Training 70%)**: *Zoom*, *Rotation*, *Flipping* (horizontal & vertikal), *Brightness*, *Color*, dan *Contrast Adjustment* hingga tiap kelas training seimbang (`600` citra/kelas → `3.000` sampel).
 
-| Model | Arsitektur | Learning Rate | Epoch (Berjalan/Maks) | Val Accuracy | Val Macro F1 | Test Accuracy | Test Macro F1 | Test ROC-AUC |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Model 1 (Terbaik)** | `16 -> 16 -> 5` | `0.01` | `28 / 100` | **58,33%** | **51,29%** | **47,25%** | **33,22%** | **0,7050** |
-| **Model 2** | `16 -> 32 -> 16 -> 5` | `0.001` | `29 / 150` | 45,83% | 34,47% | 41,50% | 29,60% | 0,7067 |
-| **Model 3** | `16 -> 32 -> 16 -> 8 -> 5` | `0.0005` | `33 / 200` | 47,50% | 36,93% | 41,50% | 29,84% | 0,7047 |
+### B. Ekstraksi 6 Fitur Tekstur GLCM
+Dari citra *grayscale* `200×200` (kuantisasi 32 level, rata-rata 4 sudut `0°, 45°, 90°, 135°`, jarak `d=1`), diekstrak **6 fitur GLCM**:
+1. **Maximum Probability**
+2. **Entropy**
+3. **Energy**
+4. **Correlation**
+5. **Contrast**
+6. **Homogeneity**
 
-*(Pemilihan model terbaik memprioritaskan **Validation Macro F1** karena distribusi kelas RetinaMNIST tidak seimbang.)*
+Seluruh fitur distandardisasi dengan `StandardScaler` (*fit* hanya pada data training).
+
+## Pembagian Dataset (`70 : 10 : 20` Stratified)
+- **Training (70%)**: `1.120` citra (diperbanyak seimbang via augmentasi menjadi `3.000` citra)
+- **Validation (10%)**: `160` citra
+- **Testing (20%)**: `320` citra
+- **Total**: `1.600` citra
+
+## Hasil Perbandingan 3 Konfigurasi BPNN (100 Epoch)
+
+| Model | Arsitektur | Learning Rate | Epoch | Val Acc | Val Macro F1 | Test Acc | Test Macro F1 | Test Precision | Test Recall | Test AUC |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Model 1** | `6 -> 16 -> 5` | `0.01` | `100 / 100` | 43,75% | 22,63% | **48,75%** | 29,25% | 33,56% | 29,84% | 0,6553 |
+| **Model 2 (Terbaik)** | `6 -> 32 -> 16 -> 5` | `0.001` | `100 / 100` | **48,75%** | **36,26%** | 48,12% | **32,70%** | 34,15% | **31,99%** | 0,6730 |
+| **Model 3** | `6 -> 32 -> 16 -> 8 -> 5` | `0.0005` | `100 / 100` | 46,25% | 26,95% | 48,12% | 31,50% | **35,70%** | 31,23% | **0,6854** |
+
+*(Pemilihan model terbaik memprioritaskan **Validation Macro F1** karena distribusi kelas awal tidak seimbang.)*
 
 ## Fitur Utama Dashboard
-- **Upload Foto Tunggal, Batch & Dataset `.npz`**: Prediksi langsung gambar fundus retina (`PNG/JPG/WEBP/BMP`) atau file arsip `.npz` lengkap dengan perbandingan *ground truth*.
-- **Analisis 16 Fitur & Kontribusi BPNN**: Menampilkan pratinjau *Citra Asli* vs *Hasil Preprocessing (CLAHE)* vs *Grayscale (Input GLCM)*, nilai lengkap 16 fitur (RGB, HSV, GLCM), serta **Top 5 Fitur Paling Berpengaruh** pada keputusan BPNN.
-- **Perbandingan 3 Konfigurasi & Evaluasi 400 Test Set**: Tabel perbandingan `Model 1` vs `Model 2` vs `Model 3`, kurva ROC multi-kelas, *Confusion Matrix* dual (jumlah & persen), serta galeri 10 sampel prediksi.
-- **Riwayat, Pencarian, Filter & Export CSV**: Ekspor riwayat hasil uji untuk kebutuhan dokumentasi laporan.
-
-## Struktur File Utama BPNN
-- `bpnn_features.py` — Modul preprocessing (Median/CLAHE/Grayscale) dan ekstraksi 16 fitur (RGB, HSV, GLCM)
-- `train_bpnn_experiments.py` — Pipeline eksperimen training & evaluasi 3 konfigurasi BPNN (`bpnn_best_model.keras` & `bpnn_artifacts.json`)
-- `eksperimen_bpnn_retinamnist.ipynb` — Notebook lengkap Tahap 1–18 untuk Google Colab / Jupyter
-- `app.py` — Backend API FastAPI untuk inferensi & evaluasi BPNN 16 fitur
-- `static/` — Dashboard frontend (`index.html`, `styles.css`, `app.js`)
+- **Upload Foto Tunggal, Batch & Dataset `.npz`**: Prediksi langsung gambar fundus retina (`PNG/JPG/WEBP/BMP`) atau file `.npz`.
+- **Analisis 6 Fitur GLCM & Kontribusi BPNN**: Menampilkan pratinjau *Citra Asli* vs *Hasil Preprocessing (200×200×3)* vs *Grayscale 200×200 (Input GLCM)* serta kontribusi & nilai aktual ke-6 fitur GLCM.
+- **Perbandingan 3 Konfigurasi & Evaluasi 320 Test Set (20%)**: Tabel perbandingan Model 1–3, kurva ROC multi-kelas, *Confusion Matrix* dual (jumlah & persen), serta galeri 10 sampel prediksi.
+- **Riwayat, Filter & Export CSV**: Ekspor riwayat hasil uji untuk dokumentasi laporan.
 
 ## Cara Menjalankan di Laptop (Lokal)
 

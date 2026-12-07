@@ -6,62 +6,36 @@ import cv2
 import numpy as np
 from PIL import Image
 
+IMAGE_SIZE: int = 200
+
 FEATURE_NAMES: List[str] = [
-    "rgb_mean_r",
-    "rgb_mean_g",
-    "rgb_mean_b",
-    "rgb_var_r",
-    "rgb_var_g",
-    "rgb_var_b",
-    "hsv_mean_h",
-    "hsv_mean_s",
-    "hsv_mean_v",
-    "hsv_var_h",
-    "hsv_var_s",
-    "hsv_var_v",
-    "glcm_contrast",
-    "glcm_correlation",
+    "glcm_max_prob",
+    "glcm_entropy",
     "glcm_energy",
+    "glcm_correlation",
+    "glcm_contrast",
     "glcm_homogeneity",
 ]
 
 FEATURE_LABELS: Dict[str, str] = {
-    "rgb_mean_r": "Mean Red (R)",
-    "rgb_mean_g": "Mean Green (G)",
-    "rgb_mean_b": "Mean Blue (B)",
-    "rgb_var_r": "Variance Red (R)",
-    "rgb_var_g": "Variance Green (G)",
-    "rgb_var_b": "Variance Blue (B)",
-    "hsv_mean_h": "Mean Hue (H)",
-    "hsv_mean_s": "Mean Saturation (S)",
-    "hsv_mean_v": "Mean Value (V)",
-    "hsv_var_h": "Variance Hue (H)",
-    "hsv_var_s": "Variance Saturation (S)",
-    "hsv_var_v": "Variance Value (V)",
-    "glcm_contrast": "GLCM Contrast",
-    "glcm_correlation": "GLCM Correlation",
-    "glcm_energy": "GLCM Energy",
-    "glcm_homogeneity": "GLCM Homogeneity",
+    "glcm_max_prob": "Maximum Probability",
+    "glcm_entropy": "Entropy",
+    "glcm_energy": "Energy",
+    "glcm_correlation": "Correlation",
+    "glcm_contrast": "Contrast",
+    "glcm_homogeneity": "Homogeneity",
 }
 
-FEATURE_GROUPS: List[str] = [
-    "RGB",
-    "RGB",
-    "RGB",
-    "RGB",
-    "RGB",
-    "RGB",
-    "HSV",
-    "HSV",
-    "HSV",
-    "HSV",
-    "HSV",
-    "HSV",
-    "GLCM",
-    "GLCM",
-    "GLCM",
-    "GLCM",
-]
+FEATURE_DESCRIPTIONS: Dict[str, str] = {
+    "glcm_max_prob": "Probabilitas pasangan intensitas piksel tertinggi",
+    "glcm_entropy": "Ketidakteraturan / kompleksitas tekstur citra",
+    "glcm_energy": "Keseragaman distribusi pasangan intensitas piksel",
+    "glcm_correlation": "Korelasi linier intensitas piksel berpasangan",
+    "glcm_contrast": "Perbedaan intensitas antar piksel berdekatan",
+    "glcm_homogeneity": "Keseragaman tekstur berdasarkan kedekatan intensitas",
+}
+
+FEATURE_GROUPS: List[str] = ["GLCM"] * len(FEATURE_NAMES)
 
 _GLCM_CACHE: Dict[int, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
 
@@ -94,41 +68,60 @@ def _to_uint8_rgb(img_rgb: np.ndarray) -> np.ndarray:
         else:
             arr = np.clip(arr, 0.0, 255.0).astype(np.uint8)
 
-    if arr.shape[:2] != (224, 224):
-        arr = cv2.resize(arr, (224, 224), interpolation=cv2.INTER_LINEAR)
-
     return arr
+
+
+def crop_retina_black_border(img_u8: np.ndarray, threshold: int = 10) -> np.ndarray:
+    """Crop surrounding black border so preprocessing focuses on the retinal disc."""
+    h, w = img_u8.shape[:2]
+    mask = np.max(img_u8, axis=2) > threshold
+    active_pixels = int(np.sum(mask))
+    if active_pixels < max(1, int(0.05 * h * w)):
+        return img_u8
+
+    ys, xs = np.where(mask)
+    y_min, y_max = int(ys.min()), int(ys.max())
+    x_min, x_max = int(xs.min()), int(xs.max())
+    if (y_max - y_min + 1) < 20 or (x_max - x_min + 1) < 20:
+        return img_u8
+
+    return img_u8[y_min : y_max + 1, x_min : x_max + 1]
 
 
 def preprocess_for_bpnn(
     img_rgb: np.ndarray,
-    use_median: bool = True,
-    use_clahe: bool = True,
-) -> Tuple[np.ndarray, np.ndarray]:
+    target_size: int = IMAGE_SIZE,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Apply optional noise removal (Median Filter 3x3) and contrast enhancement (LAB CLAHE),
-    then produce an 8-bit grayscale image for GLCM texture extraction.
+    Preprocessing pipeline matching revised Project 3 specifications:
+    1. Image Cropping (remove black border)
+    2. Image Denoising (Gaussian Blur 3x3)
+    3. Histogram Equalization (CLAHE on LAB L-channel)
+    4. Image Resizing (200 x 200 x 3)
+    Returns: (preprocessed_200_rgb, gray_200_u8, cropped_rgb)
     """
-    proc_u8 = _to_uint8_rgb(img_rgb)
+    raw_u8 = _to_uint8_rgb(img_rgb)
+    cropped = crop_retina_black_border(raw_u8, threshold=10)
+    denoised = cv2.GaussianBlur(cropped, (3, 3), 0)
 
-    if use_median:
-        proc_u8 = cv2.medianBlur(proc_u8, 3)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    lab = cv2.cvtColor(denoised, cv2.COLOR_RGB2LAB)
+    l_ch, a_ch, b_ch = cv2.split(lab)
+    l_eq = clahe.apply(l_ch)
+    clahe_rgb = cv2.cvtColor(cv2.merge((l_eq, a_ch, b_ch)), cv2.COLOR_LAB2RGB)
 
-    if use_clahe:
-        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-        lab = cv2.cvtColor(proc_u8, cv2.COLOR_RGB2LAB)
-        l_ch, a_ch, b_ch = cv2.split(lab)
-        l_eq = clahe.apply(l_ch)
-        proc_u8 = cv2.cvtColor(cv2.merge((l_eq, a_ch, b_ch)), cv2.COLOR_LAB2RGB)
-
-    gray_u8 = cv2.cvtColor(proc_u8, cv2.COLOR_RGB2GRAY)
-    return proc_u8, gray_u8
+    resized = cv2.resize(clahe_rgb, (target_size, target_size), interpolation=cv2.INTER_LINEAR)
+    gray_u8 = cv2.cvtColor(resized, cv2.COLOR_RGB2GRAY)
+    return resized, gray_u8, cropped
 
 
-def compute_glcm_features(gray_u8: np.ndarray, levels: int = 32) -> Tuple[float, float, float, float]:
+def compute_glcm_features(
+    gray_u8: np.ndarray,
+    levels: int = 32,
+) -> Tuple[float, float, float, float, float, float]:
     """
-    Compute rotation-averaged symmetric GLCM texture features (0, 45, 90, 135 deg, d=1):
-    Contrast, Correlation, Energy, and Homogeneity.
+    Compute 6 rotation-averaged symmetric GLCM texture properties (0, 45, 90, 135 deg, d=1):
+    Maximum Probability, Entropy, Energy, Correlation, Contrast, Homogeneity.
     """
     q = np.clip((gray_u8.astype(np.int32) * levels) // 256, 0, levels - 1)
     i_idx, j_idx, diff_sq = _get_glcm_grids(levels)
@@ -140,9 +133,11 @@ def compute_glcm_features(gray_u8: np.ndarray, levels: int = 32) -> Tuple[float,
         (q[:-1, :-1], q[1:, 1:]),   # 135 deg
     )
 
-    contrasts = []
-    correlations = []
+    max_probs = []
+    entropies = []
     energies = []
+    correlations = []
+    contrasts = []
     homogeneities = []
 
     for a, b in pairs:
@@ -154,9 +149,12 @@ def compute_glcm_features(gray_u8: np.ndarray, levels: int = 32) -> Tuple[float,
             continue
         p = sym / total
 
+        max_prob = float(np.max(p))
+        nz = p[p > 0.0]
+        entropy = float(-np.sum(nz * np.log2(nz))) if nz.size else 0.0
+        energy = float(np.sqrt(np.sum(p * p)))
         contrast = float(np.sum(p * diff_sq))
         homogeneity = float(np.sum(p / (1.0 + diff_sq)))
-        energy = float(np.sqrt(np.sum(p * p)))
 
         mu_i = float(np.sum(i_idx * p))
         mu_j = float(np.sum(j_idx * p))
@@ -165,89 +163,115 @@ def compute_glcm_features(gray_u8: np.ndarray, levels: int = 32) -> Tuple[float,
         denom = float(np.sqrt(var_i * var_j))
         correlation = float(np.sum(p * (i_idx - mu_i) * (j_idx - mu_j)) / denom) if denom > 1e-12 else 1.0
 
-        contrasts.append(contrast)
-        correlations.append(correlation)
+        max_probs.append(max_prob)
+        entropies.append(entropy)
         energies.append(energy)
+        correlations.append(correlation)
+        contrasts.append(contrast)
         homogeneities.append(homogeneity)
 
-    if not contrasts:
-        return 0.0, 1.0, 0.0, 1.0
+    if not max_probs:
+        return 1.0, 0.0, 1.0, 1.0, 0.0, 1.0
 
     return (
-        float(np.mean(contrasts)),
-        float(np.mean(correlations)),
+        float(np.mean(max_probs)),
+        float(np.mean(entropies)),
         float(np.mean(energies)),
+        float(np.mean(correlations)),
+        float(np.mean(contrasts)),
         float(np.mean(homogeneities)),
     )
 
 
-def extract_16_features(
+def extract_6_features_from_rgb200(img_200_u8: np.ndarray, glcm_levels: int = 32) -> np.ndarray:
+    """Extract 6 GLCM features from an already-preprocessed 200x200x3 RGB image."""
+    gray_u8 = cv2.cvtColor(_to_uint8_rgb(img_200_u8), cv2.COLOR_RGB2GRAY)
+    feats = compute_glcm_features(gray_u8, levels=glcm_levels)
+    return np.asarray(feats, dtype=np.float32)
+
+
+def extract_6_features(
     img_rgb: np.ndarray,
-    use_median: bool = True,
-    use_clahe: bool = True,
+    target_size: int = IMAGE_SIZE,
     glcm_levels: int = 32,
 ) -> np.ndarray:
-    """
-    Extract 16 tabular features from one fundus image:
-    6 RGB (mean/variance) + 6 HSV (mean/variance) + 4 GLCM (contrast/correlation/energy/homogeneity).
-    """
-    proc_u8, gray_u8 = preprocess_for_bpnn(img_rgb, use_median=use_median, use_clahe=use_clahe)
-
-    rgb_norm = proc_u8.astype(np.float32) / 255.0
-    rgb_mean = rgb_norm.mean(axis=(0, 1))
-    rgb_var = rgb_norm.var(axis=(0, 1))
-
-    hsv_u8 = cv2.cvtColor(proc_u8, cv2.COLOR_RGB2HSV)
-    hsv_norm = np.empty_like(hsv_u8, dtype=np.float32)
-    hsv_norm[:, :, 0] = hsv_u8[:, :, 0].astype(np.float32) / 179.0
-    hsv_norm[:, :, 1] = hsv_u8[:, :, 1].astype(np.float32) / 255.0
-    hsv_norm[:, :, 2] = hsv_u8[:, :, 2].astype(np.float32) / 255.0
-    hsv_mean = hsv_norm.mean(axis=(0, 1))
-    hsv_var = hsv_norm.var(axis=(0, 1))
-
-    contrast, correlation, energy, homogeneity = compute_glcm_features(gray_u8, levels=glcm_levels)
-
-    vec = np.array(
-        [
-            float(rgb_mean[0]),
-            float(rgb_mean[1]),
-            float(rgb_mean[2]),
-            float(rgb_var[0]),
-            float(rgb_var[1]),
-            float(rgb_var[2]),
-            float(hsv_mean[0]),
-            float(hsv_mean[1]),
-            float(hsv_mean[2]),
-            float(hsv_var[0]),
-            float(hsv_var[1]),
-            float(hsv_var[2]),
-            float(contrast),
-            float(correlation),
-            float(energy),
-            float(homogeneity),
-        ],
-        dtype=np.float32,
-    )
-    return vec
+    """Run full preprocessing (Crop -> Gaussian 3x3 -> CLAHE -> Resize 200x200) and extract 6 GLCM features."""
+    _, gray_u8, _ = preprocess_for_bpnn(img_rgb, target_size=target_size)
+    feats = compute_glcm_features(gray_u8, levels=glcm_levels)
+    return np.asarray(feats, dtype=np.float32)
 
 
 def extract_features_batch(
     images_arr: np.ndarray,
-    use_median: bool = True,
-    use_clahe: bool = True,
+    target_size: int = IMAGE_SIZE,
     glcm_levels: int = 32,
+    already_preprocessed: bool = False,
 ) -> np.ndarray:
-    """Extract (N, 16) float32 feature matrix from a batch of RGB images."""
+    """Extract (N, 6) float32 GLCM feature matrix from a batch of RGB images."""
     n = len(images_arr)
     features = np.empty((n, len(FEATURE_NAMES)), dtype=np.float32)
     for i in range(n):
-        features[i] = extract_16_features(
-            images_arr[i],
-            use_median=use_median,
-            use_clahe=use_clahe,
-            glcm_levels=glcm_levels,
-        )
+        if already_preprocessed:
+            features[i] = extract_6_features_from_rgb200(images_arr[i], glcm_levels=glcm_levels)
+        else:
+            features[i] = extract_6_features(images_arr[i], target_size=target_size, glcm_levels=glcm_levels)
     return features
+
+
+def _apportion_counts(class_counts: np.ndarray, target_total: int) -> np.ndarray:
+    """Hamilton largest-remainder apportionment so stratified split sums exactly to target_total."""
+    total = int(class_counts.sum())
+    exact = class_counts.astype(np.float64) * (float(target_total) / float(total))
+    floors = np.floor(exact).astype(np.int64)
+    remainder = target_total - int(floors.sum())
+    if remainder > 0:
+        order = np.argsort(-(exact - floors), kind="mergesort")
+        for cid in order[:remainder]:
+            floors[cid] += 1
+    return floors
+
+
+def stratified_split_70_10_20(
+    labels: np.ndarray,
+    seed: int = 42,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Deterministically split dataset indices into exact 70% Train / 10% Val / 20% Test
+    preserving class proportions.
+    """
+    y = np.asarray(labels, dtype=np.int64).ravel()
+    total = len(y)
+    num_classes = int(y.max()) + 1 if total else 5
+    rng = np.random.default_rng(seed)
+
+    val_target = int(round(total * 0.10))
+    test_target = int(round(total * 0.20))
+
+    class_counts = np.bincount(y, minlength=num_classes)
+    val_per_cls = _apportion_counts(class_counts, val_target)
+    rem_counts = class_counts - val_per_cls
+    test_per_cls = _apportion_counts(rem_counts, test_target)
+
+    train_idx: List[int] = []
+    val_idx: List[int] = []
+    test_idx: List[int] = []
+
+    for cid in range(num_classes):
+        cls_indices = np.where(y == cid)[0].copy()
+        rng.shuffle(cls_indices)
+        nv = int(val_per_cls[cid])
+        nt = int(test_per_cls[cid])
+        val_idx.extend(cls_indices[:nv].tolist())
+        test_idx.extend(cls_indices[nv : nv + nt].tolist())
+        train_idx.extend(cls_indices[nv + nt :].tolist())
+
+    train_arr = np.asarray(train_idx, dtype=np.int64)
+    val_arr = np.asarray(val_idx, dtype=np.int64)
+    test_arr = np.asarray(test_idx, dtype=np.int64)
+    rng.shuffle(train_arr)
+    rng.shuffle(val_arr)
+    rng.shuffle(test_arr)
+    return train_arr, val_arr, test_arr
 
 
 def fit_scaler(X_train: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
@@ -268,7 +292,7 @@ def transform_scaler(X: np.ndarray, mean: np.ndarray, std: np.ndarray) -> np.nda
     return ((X_f - mean_f) / std_safe).astype(np.float32)
 
 
-def _encode_jpeg_uri(pil_img: Image.Image, size: int = 224) -> str:
+def _encode_jpeg_uri(pil_img: Image.Image, size: int = IMAGE_SIZE) -> str:
     if size and pil_img.size != (size, size):
         pil_img = pil_img.resize((size, size), Image.Resampling.BILINEAR)
     buf = io.BytesIO()
@@ -279,12 +303,10 @@ def _encode_jpeg_uri(pil_img: Image.Image, size: int = 224) -> str:
 
 def encode_preprocessed_previews(
     img_rgb: np.ndarray,
-    use_median: bool = True,
-    use_clahe: bool = True,
-    size: int = 224,
+    size: int = IMAGE_SIZE,
 ) -> Dict[str, str]:
-    """Return JPEG base64 previews of preprocessed RGB and grayscale images."""
-    proc_u8, gray_u8 = preprocess_for_bpnn(img_rgb, use_median=use_median, use_clahe=use_clahe)
+    """Return JPEG base64 previews of 200x200 preprocessed RGB and grayscale images."""
+    proc_u8, gray_u8, cropped_u8 = preprocess_for_bpnn(img_rgb, target_size=size)
     with Image.fromarray(proc_u8, mode="RGB") as proc_pil:
         preprocessed_url = _encode_jpeg_uri(proc_pil, size=size)
     with Image.fromarray(gray_u8, mode="L").convert("RGB") as gray_pil:
@@ -292,4 +314,5 @@ def encode_preprocessed_previews(
     return {
         "preprocessed_url": preprocessed_url,
         "grayscale_url": grayscale_url,
+        "cropped_shape": [int(cropped_u8.shape[0]), int(cropped_u8.shape[1])],
     }
